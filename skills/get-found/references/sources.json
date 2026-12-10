@@ -12,6 +12,8 @@
     {"id": "google-images", "url": "https://developers.google.com/search/docs/appearance/google-images", "items": ["preview-images"], "why": "How Google picks thumbnails (og:image, primaryImageOfPage)"},
     {"id": "google-sd-gallery", "url": "https://developers.google.com/search/docs/appearance/structured-data/search-gallery", "items": ["structured-data"], "why": "Which rich results still exist"},
     {"id": "google-organization", "url": "https://developers.google.com/search/docs/appearance/structured-data/organization", "items": ["structured-data", "social-profiles"], "why": "Organization markup, logo, sameAs"},
+    {"id": "google-local-business", "url": "https://developers.google.com/search/docs/appearance/structured-data/local-business", "items": ["structured-data", "directories"], "why": "LocalBusiness required/recommended properties"},
+    {"id": "schema-local-business", "url": "https://schema.org/LocalBusiness", "items": ["structured-data"], "why": "LocalBusiness subtypes and properties (hasMap, sameAs, alternateName)"},
     {"id": "google-dates", "url": "https://developers.google.com/search/docs/appearance/publication-dates", "items": ["blog", "structured-data"], "why": "datePublished/dateModified rules, no fake freshness"},
     {"id": "google-ai-features", "url": "https://developers.google.com/search/docs/appearance/ai-features", "items": ["ai-readable", "ai-bots-allowed"], "why": "AI Overviews / AI Mode requirements and controls"},
     {"id": "google-ai-optimization", "url": "https://developers.google.com/search/docs/fundamentals/ai-optimization-guide", "items": ["ai-readable", "blog", "keywords"], "why": "Google's AEO/GEO guidance (llms.txt ignored, non-commodity content)"},

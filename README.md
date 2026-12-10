@@ -14,9 +14,9 @@ The popular "get-found checklist" covers 9 items. get-found turns each into trac
 | Sitemap | `sitemap`, `crawlability` | Framework-generated sitemap, only canonical 200 indexable URLs, *real* lastmod, robots.txt, canonicals, noindex accidents, soft-404s, https/www |
 | A real title | `titles` | Unique, keyword-led titles + descriptions, generic-title detection ("Home", "Vite + React"), duplicates, favicon formats |
 | Preview image | `preview-images`, `social-profiles` | OG + X tags, 1200×630 images under WhatsApp's 600 KB limit, `<head>` within 300 KB, platform cache refresh, sameAs links to profiles |
-| Pages AI can read | `ai-readable`, `structured-data` | Detects client-rendered pages AI crawlers see as empty, headings, nosnippet/noarchive traps, JSON-LD (Organization, WebSite, BlogPosting…), optional llms.txt |
+| Pages AI can read | `ai-readable`, `structured-data` | Detects client-rendered pages AI crawlers see as empty, headings, nosnippet/noarchive traps, JSON-LD (Organization, WebSite, BlogPosting…), complete LocalBusiness markup that matches the visible address and phone for local businesses, optional llms.txt |
 | AI bots allowed | `ai-bots-allowed` | RFC 9309 robots.txt matrix for 30+ search / user / training / preview bots, CDN/WAF traps (Cloudflare's 2026 AI bot policies), new-bot discovery |
-| 10 directories | `directories` | Curated listings by site type & country (incl. India: Justdial, Practo, IndiaMART…), listing kit, status tracking |
+| 10 directories | `directories` | Curated listings by site type & country (incl. India: Justdial, Practo, IndiaMART…), listing kit, status tracking, brand search probe for conflicting listings and same-name domains |
 | 1 real keyword | `keywords` | One primary keyword per page from Search Console/Bing data, cannibalisation check, keyword-in-title check |
 | 1 blog post / week | `blog` | Backlog → brief → draft → on-page checks → publish → notify engines; cadence tracked from real publish dates |
 | — | `measurement`, `rules-fresh` | Monthly report (GSC, Bing AI citations, AI referrals) and live-doc rule refresh |

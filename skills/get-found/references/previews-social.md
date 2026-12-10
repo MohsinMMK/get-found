@@ -57,6 +57,6 @@ Purge your CDN first, otherwise platforms re-fetch the old version.
 1. Decide which platforms matter for the audience (B2B: LinkedIn, X, YouTube; local/consumer: Instagram, Facebook, YouTube, WhatsApp Business; dev tools: GitHub, X). Fewer, active profiles beat many empty ones.
 2. Same name, handle (if available), logo, one-line description and website URL on each. Record them in `config.social_profiles` (`{"linkedin": "https://...", ...}`).
 3. Link the site → profiles (footer icons with real `<a href>`), and profiles → site (bio/website field).
-4. Add the profile URLs to homepage Organization JSON-LD `sameAs` (Google treats it as a hint for entity understanding; it auto-discovers profiles too).
+4. Add the profile URLs to homepage Organization JSON-LD `sameAs` (Google treats it as a hint for entity understanding; it auto-discovers profiles too). Every official profile the site links to belongs there (`profiles-undeclared`); the Maps place link goes in `hasMap` on a `LocalBusiness`.
 5. Search Console platform properties (Instagram, TikTok, X, YouTube) for social search data.
 6. When a blog post ships: share it on the main profiles with the OG preview — previews come from the page's tags, so check them before posting.
