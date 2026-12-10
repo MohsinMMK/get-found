@@ -45,7 +45,7 @@ Facts here were verified against official docs on 2026-11-02. If `.get-found/rul
 ### crawlability
 - **Why**: if crawlers can't fetch or are told not to index, nothing else matters.
 - **Pass when**: robots.txt returns 200 text (4xx = allow all, 5xx = engines assume disallow all), < 500 KiB, doesn't block CSS/JS or important paths; one canonical origin (https + chosen www/non-www, others 301); self-referencing absolute canonicals on indexable pages; no accidental `noindex` (meta or `X-Robots-Tag`) on pages meant to rank; unknown URLs return real 404 (no soft-404s); viewport meta; HTML < 2 MB (Googlebot reads the first 2 MB).
-- **Verify**: audit. The crawler obeys robots.txt for Googlebot; disallowed-but-linked URLs show as `robots-disallowed-linked` (info). The redirect chains for `http://`, `http://www` and `https://www` are checked separately (`http-not-redirected`, `www-duplicate`, `redirect-temporary`, `redirect-chain`). Product/shop pages that are noindex on purpose: record them in `config.json` `intentional_noindex` (`[{"path": "/products/", "reason": "pre-launch"}]`) so `commercial-pages-noindex` becomes info.
+- **Verify**: audit. The crawler obeys robots.txt for Googlebot; disallowed-but-linked URLs show as `robots-disallowed-linked` (info). The redirect chains for `http://`, `http://www` and `https://www` are checked separately (`http-not-redirected`, `www-duplicate`, `redirect-temporary`, `redirect-chain`). Product/shop pages that are noindex on purpose: record them in `config.json` `intentional_noindex` (`[{"path": "/products/", "reason": "pre-launch"}]`) so `commercial-pages-noindex` becomes info. On a local-business site a noindexed contact, visit or location page is its own warning (`nap-page-noindex`): it is the page that carries the address, phone and hours. It becomes info when its path is in `intentional_noindex`.
 - **Fix**: framework config / hosting redirects. Staging must be noindexed or password-protected.
 - **Keep fresh**: on deploy-config changes, new hosting/CDN, framework upgrades.
 
@@ -68,10 +68,10 @@ Facts here were verified against official docs on 2026-11-02. If `.get-found/rul
 
 ### structured-data
 - **Why**: JSON-LD tells search and AI systems what the entity is (brand, logo, social profiles, author, dates, product, location). Not required for AI features, but it powers rich results and disambiguation.
-- **Pass when**: homepage has `Organization` (or `LocalBusiness`/`Person`) with `name`, `url`, `logo` (≥ 112×112, crawlable) and `sameAs`, plus `WebSite` (`name`, `url`) for the site name; posts have `Article`/`BlogPosting` with `headline`, `author`, `datePublished`, `dateModified` matching visible dates; type-specific markup only where the page truly is that thing (Product with offers, SoftwareApplication, Event, JobPosting, Recipe, Review snippet, LocalBusiness…). Validates in Google's Rich Results Test / Schema Markup Validator.
+- **Pass when**: homepage has `Organization` (or `LocalBusiness`/`Person`) with `name`, `url`, `logo` (≥ 112×112, crawlable) and `sameAs`, plus `WebSite` (`name`, `url`) for the site name; posts have `Article`/`BlogPosting` with `headline`, `author`, `datePublished`, `dateModified` matching visible dates; type-specific markup only where the page truly is that thing (Product with offers, SoftwareApplication, Event, JobPosting, Recipe, Review snippet, LocalBusiness…). **Local business** (the homepage or a contact/visit/location page shows an address, a `tel:` link or a Maps place link): `LocalBusiness` or its most specific subtype (`Store`, `Dentist`…) on the homepage or an indexable location page, with `name`, `address` (PostalAddress), `telephone`, `geo`, `openingHoursSpecification`, `url` and `hasMap` or `sameAs` — `Organization` alone doesn't pass — and its phone and address match the visible text and the `tel:` links. Validates in Google's Rich Results Test / Schema Markup Validator.
 - **Current eligibility (2026-11)**: FAQ rich results ended May 2026; HowTo ended 2023; several others retired 2025. Unused markup is harmless, but don't add FAQ/HowTo *for rich results*. Check the gallery source (`google-sd-gallery`) before promising any rich result.
-- **Verify**: audit (types present, JSON validity, article dates/author) + Rich Results Test for one page per template.
-- **Fix**: templates in `assets/templates/jsonld/`.
+- **Verify**: audit (types present, JSON validity, article dates/author; local: `local-schema-missing`, `local-schema-incomplete`, `nap-phone-mismatch`, `nap-address-mismatch`, and `name-variants` as info). Wrongly detected as local, e.g. a SaaS with a support phone: `"local_business": false` in `config.json` (`true` forces it on). Plus Rich Results Test for one page per template.
+- **Fix**: templates in `assets/templates/jsonld/`; local businesses: references/google.md §Structured data.
 - **Keep fresh**: quarterly + whenever the gallery source changes in rules refresh.
 
 ## 3. AI
@@ -95,15 +95,15 @@ Facts here were verified against official docs on 2026-11-02. If `.get-found/rul
 
 ### directories  ("10 directories")
 - **Why**: legitimate listings create citations/mentions that search and AI systems use to understand and trust an entity, and they send real visitors. Spammy directories do the opposite (Google link-spam policy).
-- **Pass when**: ≥ 10 relevant listings live (configurable `directories_target`) chosen by site type and market, all with identical name, URL, short description, logo, category (and NAP for local); tracked in `.get-found/listings.json` with live URLs.
-- **Verify**: `state.py listings`; open each live URL quarterly.
+- **Pass when**: ≥ 10 relevant listings live (configurable `directories_target`) chosen by site type and market, all with identical name, URL, short description, logo, category (and NAP for local); tracked in `.get-found/listings.json` with live URLs; the **brand and entity probe** finds no unresolved conflict (a listing with another address or phone, a second domain using the same name or address).
+- **Verify**: `state.py listings`; open each live URL quarterly; run the probe (references/directories.md §Brand and entity probe) in every `check` and `report`.
 - **Fix**: references/directories.md (listing kit + workflow). Agent prepares copy and assets; the user creates accounts/submits (agents must not create accounts).
 - **Keep fresh**: quarterly; on rebrand, new address/phone, new pricing, major launch.
 
 ### social-profiles
 - **Why**: consistent official profiles linked both ways help engines connect the brand entity and make shares look right.
-- **Pass when**: profiles that matter for the audience exist with the same name/logo/URL; the site links to them (footer); `sameAs` in homepage Organization JSON-LD lists them; link previews verified on LinkedIn Post Inspector, Facebook Sharing Debugger, and a draft post on X; Search Console *platform properties* (Instagram, TikTok, X, YouTube) added if the brand uses those platforms.
-- **Verify**: audit (`sameas-missing`); config `social_profiles`.
+- **Pass when**: profiles that matter for the audience exist with the same name/logo/URL; the site links to them (footer); `sameAs` in homepage Organization/LocalBusiness JSON-LD lists every official profile the site links to, plus any found by the brand probe; the Maps link is in `hasMap`; link previews verified on LinkedIn Post Inspector, Facebook Sharing Debugger, and a draft post on X; Search Console *platform properties* (Instagram, TikTok, X, YouTube) added if the brand uses those platforms.
+- **Verify**: audit (`sameas-missing`, `profiles-undeclared`; put links to profiles that aren't yours in `ignored_profiles` in `config.json`); config `social_profiles`.
 - **Fix**: references/previews-social.md.
 - **Keep fresh**: quarterly; when a new profile is created add it to config + sameAs.
 

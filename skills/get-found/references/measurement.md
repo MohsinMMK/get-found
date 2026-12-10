@@ -9,13 +9,14 @@
 | Analytics (GA4, Plausible, etc.) | user export or connector | sessions from organic search; **AI referrals** — referrer hosts chatgpt.com, perplexity.ai, copilot.microsoft.com, gemini.google.com, claude.ai, and `utm_source=chatgpt.com` (ChatGPT adds it automatically) |
 | Server/CDN logs (optional) | log query or Cloudflare AI Crawl Control | AI bot hits by token, 404s served to bots |
 | get-found state | `state.py status --json`, `listings`, `keywords` | readiness %, overdue items, listings live, posts published |
+| Brand and entity probe | references/directories.md §Brand and entity probe | what a brand search shows: panel, listings, profiles, same-name domains; conflicts with the site |
 
 ## Report template (`assets/templates/monthly-report.md`)
 1. Headline: 3 numbers vs last period (organic clicks, AI referrals/citations, indexed pages).
 2. What moved and why (link to deploys/posts/annotations).
 3. Keywords: wins (entered top 10), opportunities (pos 8–30 with impressions), losses.
 4. AI visibility: citations, AI referrals, bot access status.
-5. Checklist health: readiness %, items failing/overdue.
+5. Checklist health: readiness %, items failing/overdue; brand and entity: conflicts found and who fixes them.
 6. Next month: max 5 actions, each tied to a checklist item or backlog keyword.
 Save as `.get-found/reports/report-YYYY-MM.md`, then `state.py mark measurement --status pass --evidence "report YYYY-MM"`. Update `keywords.json` (new backlog items from opportunities) and suggest the user add a Search Console annotation for big changes.
 

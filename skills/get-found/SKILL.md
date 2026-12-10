@@ -44,7 +44,8 @@ If the user passed an argument (`/get-found sync`), that's the mode. Otherwise i
 
 1. `rules.py refresh` (before `init` it caches in `~/.cache/get-found/`, not the repo), then `audit.py https://<live site> --probe-bots` — **no `--state`**: the report goes to the system temp dir and its path is printed. Read the `.md` report.
 2. Optionally `robots.py https://<live site>` and `state.py detect` (which app in a monorepo is the public site).
-3. Report findings with one next action each, then offer `setup` (it creates the ledger, which the owner should commit in their normal review flow — on repos with protected branches or docs-only deploy rules, it goes in the setup PR, never straight to the main branch).
+3. Run the **brand and entity probe** (references/directories.md): search the brand (and brand + city for a local business) and compare what comes up with the report's "Business facts on the site".
+4. Report findings with one next action each, then offer `setup` (it creates the ledger, which the owner should commit in their normal review flow — on repos with protected branches or docs-only deploy rules, it goes in the setup PR, never straight to the main branch).
 
 ## Step 0 — every run, every mode
 
@@ -63,7 +64,7 @@ Your own training knowledge about SEO is a starting point, not the authority —
 1. **Interview briefly** (one message, only what you can't detect): live URL and preferred canonical host; site type(s) (`saas app ai-tool local ecommerce content portfolio docs agency nonprofit`); main country/market and vertical (e.g. `IN`, `healthcare`); brand name; who publishes posts (author name); AI-training preference (`allow` default, or opt out of training while staying in AI search — explain the difference, references/ai-visibility.md); which social profiles exist.
 2. **Init state**: `state.py init --site <url> --type saas local --brand "<brand>" --country IN [--vertical healthcare] [--app-dir apps/web] [--framework nextjs] [--blog-prefix /blog/ /guides/] [--training allow|block] [--author "Name"] [--social linkedin=<url> instagram=<url>]`. It creates `.get-found/` at the repo root and stores the app and public dir (monorepos: `init` stops and lists the apps until you pass `--app-dir`). `--blog-prefix` takes every editorial path the site uses. `init --force` changes only the options you pass again. Commit `.get-found/` with the project through the owner's normal review flow (it contains no secrets; per-run audit files are gitignored).
    Setup touches every item: read references/checklist.md once in full now; open other references only for the step you're on.
-3. **Baseline audit**: `audit.py --state .get-found --probe-bots` then `state.py ingest <report.json>`. Read the `.md` report. Audit the **live** site into the ledger; audit a local dev server or preview without `--state` (ingest refuses a report for another host unless `--force`). If product/shop pages are noindex on purpose (pre-launch), record it in `config.json` as `"intentional_noindex": [{"path": "/products/", "reason": "pre-launch"}]` so the warning becomes info.
+3. **Baseline audit**: `audit.py --state .get-found --probe-bots` then `state.py ingest <report.json>`. Read the `.md` report. Audit the **live** site into the ledger; audit a local dev server or preview without `--state` (ingest refuses a report for another host unless `--force`). If product/shop pages are noindex on purpose (pre-launch), record it in `config.json` as `"intentional_noindex": [{"path": "/products/", "reason": "pre-launch"}]` so the warning becomes info. Two more optional keys: `"local_business": true|false` overrides the local-business detection, `"ignored_profiles": ["<url>"]` lists linked profiles that aren't the brand's own.
 4. **Fix on-site items in the codebase**, highest impact first: crawlability & robots.txt (templates in `assets/templates/`) → AI-readable rendering → sitemap (framework-native, real lastmod) → titles/descriptions/favicon → OG images (per-page; `og_image.py` as fallback) → JSON-LD (`assets/templates/jsonld/`) → optional llms.txt. Use the framework's mechanism (references/frameworks.md). Keep changes reviewable (a branch/PR if it's a git repo) and don't deploy without the owner.
 5. **Keyword map**: draft one primary keyword per indexable page with evidence (references/content-engine.md) into `.get-found/keywords.json`, plus a backlog of ≥ 8 post ideas with planned dates at the chosen cadence. Run `state.py keywords --check`.
 6. **Off-site connections — guide the user, step by step, with exact values** (you can't click dashboards, edit DNS or create accounts):
@@ -82,7 +83,8 @@ Your own training knowledge about SEO is a starting point, not the authority —
 1. Step 0.
 2. `audit.py --state .get-found` → `state.py ingest <report>` → `state.py keywords --check` → `state.py listings`.
 3. If credentials exist: `submit.py google sitemaps`, `submit.py bing quota`; spot-check 3–5 important URLs with `submit.py google inspect <url>` (indexed? Google's canonical?).
-4. Report: readiness %, what changed since last run (from ingest), every failing/overdue item with the one next action each, and what needs the owner. Offer to fix.
+4. **Brand and entity probe** (references/directories.md §Brand and entity probe): search the brand name, and brand + city for a local business, in an available search tool; record every listing, profile and same-name domain; reconcile them with `sameAs` and the on-site name/address/phone. Flag conflicting addresses or phones, duplicate or legacy domains (301 or an ownership decision) and official profiles missing from `sameAs`. Never use `site:` results as proof of non-indexing (use Search Console/Bing data or a brand query), and never try to bypass a CAPTCHA — switch engine.
+5. Report: readiness %, what changed since last run (from ingest), every failing/overdue item with the one next action each, and what needs the owner. Offer to fix.
 
 ## sync (after site changes)
 
@@ -104,7 +106,7 @@ Follow references/content-engine.md §Post workflow:
 
 ## report (monthly)
 
-Follow references/measurement.md: pull Search Console + Bing data (scripts or user exports), AI citations/referrals, ledger state → write `.get-found/reports/report-YYYY-MM.md` from `assets/templates/monthly-report.md` → add opportunities to the keyword backlog → `state.py mark measurement --status pass --evidence "report YYYY-MM"`.
+Follow references/measurement.md: pull Search Console + Bing data (scripts or user exports), AI citations/referrals, ledger state, and the brand and entity probe (as in `check`) → write `.get-found/reports/report-YYYY-MM.md` from `assets/templates/monthly-report.md` → add opportunities to the keyword backlog → `state.py mark measurement --status pass --evidence "report YYYY-MM"`.
 
 ## Ground rules (and why)
 
@@ -120,7 +122,7 @@ Follow references/measurement.md: pull Search Console + Bing data (scripts or us
 | Script | Purpose |
 |---|---|
 | `state.py` | `init`, `detect` (apps in a monorepo), `status`, `due`, `ingest`, `changes`, `submitted`, `mark`, `keywords --check`, `listings`, `listing`, `log` |
-| `audit.py` | Crawl + check every auditable item, obeying robots.txt for Googlebot (`--ignore-robots` to audit disallowed URLs too); `--urls` for specific pages, `--probe-bots` for CDN hints, `--max-pages N`. Writes JSON + Markdown to `.get-found/reports/` with `--state`, else to the system temp dir |
+| `audit.py` | Crawl + check every auditable item (incl. local-business markup, name/address/phone consistency and undeclared profiles, `entity.py`), obeying robots.txt for Googlebot (`--ignore-robots` to audit disallowed URLs too); `--urls` for specific pages, `--probe-bots` for CDN hints, `--max-pages N`. Writes JSON + Markdown to `.get-found/reports/` with `--state`, else to the system temp dir |
 | `robots.py` | RFC 9309 robots.txt test: bot-by-bot access matrix for any site or local file |
 | `submit.py` | IndexNow (key + submit), Google Search Console API (sitemaps, inspect, performance), Bing Webmaster API (quota, URLs, sitemaps, queries) |
 | `rules.py` | `refresh` official sources and diff them, `ack` reviewed changes, `status`, `ai-bots [--all]` (new crawlers), `news` (official changelogs/blogs) |
@@ -147,7 +149,7 @@ Rules: <n> sources changed (<ids>) — <what changed for us or "cosmetic">
 - references/bing-indexnow.md — Bing Webmaster Tools, API, IndexNow, other engines, local consoles
 - references/ai-visibility.md — AI bot categories, robots policy, CDN traps, llms.txt, writing for citation
 - references/previews-social.md — titles/descriptions, OG/X tags, preview image specs, social profiles
-- references/directories.md — choosing and tracking listings
+- references/directories.md — choosing and tracking listings, brand and entity probe
 - references/content-engine.md — keyword workflow, keyword map, post workflow, refreshes
 - references/measurement.md — monthly report
 - references/frameworks.md — how to implement each item in Next.js, Astro, Nuxt, SvelteKit, SPAs, SSGs, WordPress, Shopify, Webflow…

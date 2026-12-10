@@ -3,14 +3,16 @@
   "@type": "MedicalClinic",
   "@id": "https://example.com/#business",
   "name": "Clinic Name",
+  "alternateName": ["Other Clinic Name"],
   "url": "https://example.com/",
   "image": "https://example.com/photos/front.jpg",
   "logo": "https://example.com/logo-512.png",
   "telephone": "+91-40-0000-0000",
   "address": {"@type": "PostalAddress", "streetAddress": "Road No. 1", "addressLocality": "Hyderabad", "addressRegion": "Telangana", "postalCode": "500034", "addressCountry": "IN"},
-  "geo": {"@type": "GeoCoordinates", "latitude": 17.41, "longitude": 78.44},
-  "openingHoursSpecification": [{"@type": "OpeningHoursSpecification", "dayOfWeek": ["Monday","Tuesday","Wednesday","Thursday","Friday","Saturday"], "opens": "09:00", "closes": "20:00"}],
+  "geo": {"@type": "GeoCoordinates", "latitude": 17.41234, "longitude": 78.44321},
+  "openingHoursSpecification": [{"@type": "OpeningHoursSpecification", "dayOfWeek": ["Monday","Tuesday","Wednesday","Thursday","Friday","Saturday"], "opens": "09:00:00", "closes": "20:00:00"}],
+  "hasMap": "https://maps.app.goo.gl/your-place-id",
   "priceRange": "₹₹",
   "sameAs": ["https://www.facebook.com/clinic", "https://www.instagram.com/clinic"],
-  "_note": "Pick the most specific LocalBusiness subtype (MedicalClinic, Dentist, RealEstateAgent, Store, Restaurant...). NAP must match Google Business Profile exactly. Remove this _note key."
+  "_note": "Pick the most specific LocalBusiness subtype (MedicalClinic, Dentist, RealEstateAgent, Store, Restaurant...). Name, address and phone (with country and area code) must match Google Business Profile, the visible page and the tel: link exactly. geo needs at least 5 decimals. hasMap is the Maps share link of your place. alternateName lists real name variants people search for (or remove it). One block per location. Remove this _note key."
 }

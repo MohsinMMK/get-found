@@ -75,7 +75,7 @@ From Microsoft's guidance on inclusion in AI answers (2025), Google's AI optimiz
 - One topic per page; consolidate near-duplicates with canonicals/redirects.
 - Fresh where freshness matters; accurate `lastmod` + IndexNow.
 - Don't: chunk pages for AI, create pages for every query variant, hide answers in tabs/images/PDFs, stuff keywords, fabricate mentions or reviews (Google's spam policies now explicitly cover manipulating AI responses).
-- Entity clarity: Organization JSON-LD with sameAs, consistent name everywhere, About page with who/where/since, author pages for bylines.
+- Entity clarity: Organization JSON-LD with sameAs, consistent name everywhere, About page with who/where/since, author pages for bylines. Local business: `LocalBusiness` markup plus visible address, phone and hours on an indexable page — an AI answer that names the business without them usually means the facts aren't published consistently. Check with the brand and entity probe (directories.md).
 
 ## Verifying real bot traffic
 - Server/CDN logs: count hits by token; verify against vendor IP JSON lists (openai.com/searchbot.json, gptbot.json, chatgpt-user.json; claude.com/crawling/bots.json; perplexity.ai/perplexitybot.json; Google common-crawlers.json; search.developer.apple.com/applebot.json; duckduckgo.com/duckassistbot.json; Common Crawl ccbot.json) or reverse DNS (googlebot.com, applebot.apple.com).
