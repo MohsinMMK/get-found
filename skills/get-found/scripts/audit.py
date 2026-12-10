@@ -30,6 +30,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from _common import (VERSION, die, dns_txt, fetch, find_state_dir, image_size, jsonld_types,  # noqa: E402
                      load_reference, normalize_url, now_iso, parse_date, parse_html, path_of, same_site,
                      save_json, sha)
+import entity  # noqa: E402
 from robots import Robots, bot_matrix, verdict  # noqa: E402
 
 import xml.etree.ElementTree as ET  # noqa: E402
@@ -334,6 +335,7 @@ def audit_page(url: str, root: str, th: dict, og_cache: dict) -> dict:
             internal.append(u)
     page["links"] = sorted(set(internal))
     page["internal_links"] = len(page["links"])
+    page["_entity"] = entity.page_facts(url, p, objs, text, title)  # also on noindex pages; checked in summarize()
     if noindex:
         # Not shown in search, so search-presentation checks don't apply. Link previews still do (noindex
         # pages get shared too), so keep preview-images findings, downgraded to info.
@@ -645,7 +647,8 @@ def summarize(pages: dict, site: dict, issues: Issues, sitemap_urls: dict, th: d
     home = next((p for u, p in html_pages.items() if urllib.parse.urlsplit(u).path in ("", "/")), None)
     if home:
         types = home.get("jsonld_types", [])
-        if "Organization" not in types and not any(t in types for t in ("LocalBusiness", "Person", "Corporation", "MedicalOrganization", "Store")) and not any(t.endswith("Business") for t in types):
+        business = any(entity.is_business(n) for n in (home.get("_entity") or {}).get("nodes", []))
+        if not business and "Organization" not in types and not any(t in types for t in ("Person", "Corporation", "MedicalOrganization")) and not any(t.endswith("Business") for t in types):
             issues.add("structured-data", "warn", "org-missing", "Homepage has no Organization/LocalBusiness/Person JSON-LD (brand entity, logo, sameAs)")
         if "WebSite" not in types:
             issues.add("structured-data", "info", "website-missing", "Homepage has no WebSite JSON-LD (helps Google show your site name)")
@@ -665,6 +668,7 @@ def summarize(pages: dict, site: dict, issues: Issues, sitemap_urls: dict, th: d
                 issues.add("structured-data", "warn", "logo-too-small", f"Organization logo is {w}x{h}; Google needs at least 112x112")
         site["home_same_as"] = home.get("same_as", [])
         site["verification_meta"] = home.get("verification_meta", {})
+    entity.check(html_pages, site, issues, config, [pfx for pfx, _ in intentional_noindex(config)])
 
 
 ITEM_ORDER = ["search-console", "bing-webmaster", "indexnow", "sitemap", "crawlability", "titles", "preview-images",
@@ -706,6 +710,15 @@ def render_md(report: dict) -> str:
     for r in report["site_checks"]["bots"]:
         acc = "allowed" if r["all_allowed"] else ("BLOCKED" if r["all_blocked"] else "partial")
         L.append(f"| {r['token']} | {r['vendor']} | {r['category']} | {acc} |")
+    ent, loc = report["site_checks"].get("entity"), report["site_checks"].get("local")
+    if ent and loc:
+        why = f"{loc['source']}: {', '.join(loc['signals'])}" if loc["signals"] else loc["source"]
+        L += ["", "## Business facts on the site", "", f"- Local business: {'yes' if loc['is_local'] else 'no'} ({why})"]
+        for key, title in (("names", "Names"), ("phones", "Phones"), ("addresses", "Addresses"), ("same_as", "Declared in sameAs"),
+                           ("maps_links", "Maps links"), ("profile_links", "Profile links")):
+            if ent[key]:
+                L.append(f"- {title}: {' · '.join(ent[key])}")
+        L += ["", "Compare these with what search engines show for the brand (references/directories.md, Brand and entity probe)."]
     return "\n".join(L) + "\n"
 
 
@@ -790,7 +803,7 @@ def main():
         "sitemap_lastmod": sitemap_urls,
         "robots_disallowed": disallowed,
         "issues": iss.items,
-        "pages": [{k: v for k, v in p.items() if k not in ("links", "issues")} for p in pages.values()],
+        "pages": [{k: v for k, v in p.items() if k not in ("links", "issues", "_entity")} for p in pages.values()],
     }
     ts = time.strftime("%Y%m%d-%H%M%S")
     prefix = Path(args.out) if args.out else ((state_dir / "reports" / f"audit-{ts}") if state_dir
