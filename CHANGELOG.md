@@ -1,5 +1,23 @@
 # Changelog
 
+## 1.2.0 — 2026-12-10
+Local businesses and brand entities. Found by running 1.1.0 on a live single-location shop, where `structured-data` passed although the site had no local markup:
+
+**Audit** (new module `entity.py`; reads the homepage and contact/visit/location pages)
+- Local-business detection: a visible postal address, a `tel:` link, a Maps link or embed, or LocalBusiness markup. Override with `"local_business": true|false` in `config.json`. **Sites that passed `structured-data` with only `Organization` markup may now get a warning.**
+- `local-schema-missing` / `local-schema-incomplete` (warn): a local site needs `LocalBusiness` or a subtype with name, PostalAddress, telephone, geo, openingHoursSpecification, url and hasMap/sameAs on an indexable page. `local-schema-not-on-homepage` (info).
+- `nap-phone-mismatch`, `nap-address-mismatch` (warn): JSON-LD compared with `tel:` links and visible text, tolerant of formatting. `nap-address-not-visible`, `name-variants` (info).
+- `profiles-undeclared` (warn): social, directory and Maps links on the site that are missing from `sameAs`/`hasMap`. Share buttons and posts don't count; `"ignored_profiles"` in `config.json` skips other people's profiles.
+- `nap-page-noindex` (warn): noindexed contact, visit or location page on a local site; info when listed in `intentional_noindex`.
+- The report has a "Business facts on the site" section (names, phones, addresses, profiles).
+- `org-missing` now accepts every LocalBusiness subtype (Bakery, MedicalClinic…).
+
+**Workflow**
+- Brand and entity probe in `check`, `report` and the first check: search the brand, record listings, profiles and same-name domains, reconcile them with the site. Doesn't trust `site:` results and never bypasses a CAPTCHA.
+
+**References**
+- LocalBusiness guidance in `google.md`, pass-when criteria in the checklist, and `hasMap`/`alternateName` in the `localbusiness.json` template. Google's and schema.org's LocalBusiness pages are now tracked by `rules.py refresh`.
+
 ## 1.1.0 — 2026-11-02
 From a code review and a read-only check of a live Next.js monorepo. Several behaviours change:
 
