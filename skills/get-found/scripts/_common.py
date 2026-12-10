@@ -323,6 +323,10 @@ class PageParser(HTMLParser):
         self.metas = []          # list of dicts of attrs
         self.links = []          # <link> attrs
         self.anchors = []        # href values from <a>
+        self.iframes = []        # src (or lazy-load data-src) of <iframe>
+        self.address_blocks = []  # text of each <address>
+        self._address_buf = None
+        self.has_address_microdata = False
         self.jsonld_raw = []
         self._in_jsonld = False
         self._jsonld_buf = []
@@ -349,6 +353,12 @@ class PageParser(HTMLParser):
             self._in_head = False
         if tag in ("svg", "math"):
             self._foreign_depth += 1
+        if a.get("itemprop", "").lower() == "streetaddress":
+            self.has_address_microdata = True
+        if tag == "address":
+            self._address_buf = []
+        elif tag == "iframe":
+            self.iframes.append(a.get("src") or a.get("data-src") or "")
         if tag == "html":
             self.lang = a.get("lang", "")
         elif tag == "title" and self.title is None and not self._foreign_depth:
@@ -395,6 +405,9 @@ class PageParser(HTMLParser):
             self._heading = None
         elif tag == "noscript":
             self._in_noscript = False
+        elif tag == "address" and self._address_buf is not None:
+            self.address_blocks.append(" ".join(" ".join(self._address_buf).split()))
+            self._address_buf = None
         if tag in _SKIP_TEXT and tag not in _VOID and self._skip_depth > 0:
             self._skip_depth -= 1
 
@@ -410,6 +423,8 @@ class PageParser(HTMLParser):
             self._heading_buf.append(data)
         if self._skip_depth == 0 and not self._in_head:
             self.text_parts.append(data)
+            if self._address_buf is not None:
+                self._address_buf.append(data)
 
     # convenience accessors -------------------------------------------------
     def meta(self, key: str) -> str | None:
