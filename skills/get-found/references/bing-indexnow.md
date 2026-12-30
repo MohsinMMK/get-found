@@ -1,6 +1,6 @@
 # Bing Webmaster Tools, IndexNow and other engines
 
-Verified 2026-11-02. Sources: `bing-*`, `indexnow-*` in sources.json.
+Verified 2026-12-29. Sources: `bing-*`, `indexnow-*` in sources.json.
 
 ## Contents
 - Why Bing matters for AI visibility
@@ -12,7 +12,8 @@ Verified 2026-11-02. Sources: `bing-*`, `indexnow-*` in sources.json.
 
 ## Why Bing matters for AI visibility
 - Microsoft Copilot grounds answers by sending queries to Bing search. Bing also supplies most classic results for DuckDuckGo and Yahoo. Other answer engines use third-party search providers (OpenAI doesn't name them) plus their own crawlers.
-- Bing's webmaster guidelines (2026 rewrite) cover Copilot: `NOARCHIVE` keeps page content out of Copilot answers; `NOCACHE` limits Copilot to URL/title/snippet; `data-nosnippet` is honoured for AI answers.
+- Bing's webmaster guidelines (2026 rewrite) cover Copilot: `NOARCHIVE` keeps page content out of Copilot answers; `NOCACHE` limits Copilot to URL/title/snippet; `data-nosnippet` is honoured for AI answers, and `data-snippet` marks the text Bing may use. Restricting snippets can lower the quality of your Copilot citations.
+- What they ask for: one topic per URL with the key information early; facts and names stated explicitly; 301 for permanent moves (302 only for changes under about 2 days; redirects, not canonicals, for moves); 404 for deleted pages plus IndexNow; truthful `lastmod` and ETags. Listed as abuse: buying links, artificial social promotion, prompt injection, mass auto-generated content. Following them doesn't guarantee citations.
 - **AI Performance report** (public preview since 2026-02-10): total citations, cited pages, sampled grounding queries, page-level citations; Intents/Topics/Citation Share/Compare views (June 2026) and Topics Portfolio beta (Oct 2026). Export via UI (no documented API) — ask the user for a CSV for the monthly report.
 
 ## Bing Webmaster Tools setup (user clicks; agent guides)
@@ -29,12 +30,12 @@ Verified 2026-11-02. Sources: `bing-*`, `indexnow-*` in sources.json.
 - `scripts/submit.py bing ...` wraps these. Prefer IndexNow for change notifications; use the URL Submission API when you want Bing-specific quota feedback.
 
 ## IndexNow
-- Participants: Bing, Yandex, Naver, Seznam, Yep (Amazon announced 2025). Submitting to one endpoint shares with all. **Google does not participate.**
+- Participants: Bing, Yandex, Naver, Seznam, Yep, Amazon. Submitting to one endpoint shares with all. **Google does not participate.**
 - Key: 8–128 chars `[a-zA-Z0-9-]` (use lowercase hex). Host `/{key}.txt` containing exactly the key (UTF-8) at the site root, or pass `keyLocation` on the same host (the file's folder scopes which URLs it can vouch for).
 - Submit: `POST https://api.indexnow.org/indexnow` JSON `{"host":"www.example.com","key":"…","keyLocation":"https://www.example.com/….txt","urlList":[…]}` — up to 10,000 URLs. Single URL: `GET https://api.indexnow.org/indexnow?url=…&key=…`.
 - Responses: 200 received · 202 accepted, key validation pending · 400 bad format · 403 key invalid/not found · 422 URLs not on host / key mismatch · 429 too many requests.
-- Rules: submit added, updated **and deleted** URLs (404/410, redirects); don't resubmit the same URL within ~10 minutes; keep the sitemap too; don't ping unchanged URLs on every build.
-- Platforms: many CMS/CDN plugins do this automatically (WordPress IndexNow plugin or SEO plugin setting, Cloudflare Crawler Hints). If one is active, don't double-submit — mark the item pass with that evidence.
+- Rules: submit added, updated **and deleted** URLs (404/410, redirects); wait at least 5 minutes before resubmitting the same URL; send changes as they happen rather than in big batches; keep the sitemap too; don't ping unchanged URLs on every build. Submitting every URL is fine once, after a migration or redesign. Submitted URLs count towards crawl quota.
+- Platforms: many do this for you, built in or by plugin (WordPress, Shopify, Wix, GoDaddy, Duda, Joomla, Drupal, PrestaShop, Shopware, OpenCart, TYPO3, Umbraco…; Cloudflare at the CDN). If one is active, don't double-submit — mark the item pass with that evidence.
 - CI option: run `submit.py indexnow --from-state` after deploy (see assets/templates/github-action.yml).
 
 ## Other engines and consoles

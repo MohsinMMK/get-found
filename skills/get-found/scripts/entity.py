@@ -11,10 +11,11 @@ Config overrides in .get-found/config.json:
 """
 from __future__ import annotations
 
+import html
 import re
 import urllib.parse
 
-from _common import path_of
+from _common import split_url, path_of
 
 # schema.org LocalBusiness and every subtype (schema.org "current" release, checked 2026-12-10). Types added
 # later are still recognised by is_business() when they carry an address plus a phone, geo or hours.
@@ -49,16 +50,24 @@ CONTACT_PATH = re.compile(
     r"directions|getting-here|how-to-reach|where-to-find-us|our-(store|stores|shop|clinic|clinics|office|offices)|"
     r"kontakt|contacto|contato|contatti|nous-contacter)(/|\.\w+$|$)", re.I)
 NOT_CONTACT_PATH = re.compile(r"thank|success|confirm|submitted|^/(blog|news|articles|posts|docs|help|products|collections|category|tags?)/", re.I)
-HOME_PATH = re.compile(r"^/([a-z]{2}(-[a-z]{2})?/?)?$", re.I)
+# free-phone numbers (US/Canada, India, UK) are for customers anywhere, so they don't suggest a local business
+TOLL_FREE = re.compile(r"^(\+?1)?8(00|33|44|55|66|77|88)\d{7}$|^(\+?91)?1800\d{3,8}$|^(\+?44|0)80[08]\d{6,7}$")
+_COME_BY = re.compile(r"\b(?:visit (?:us|our|the)|come (?:and|to) (?:see|visit)|drop in|walk[- ]ins?|open(?:ing)? (?:hours|times|daily|today|every|all year|until|from)|we(?:['’]re| are) open|our (?:shop|store|showroom|studio|salon|clinic|surgery|practice|restaurant|caf[eé]|bakery|workshop|gallery|branch(?:es)?)|book (?:a |an |your )?(?:table|appointment|visit|treatment|class|room|stay)|appointments?|parking|check[- ]in|click (?:&|and) collect|"
+                      r"besuchen sie|öffnungszeiten|geöffnet|termin(?:e|vereinbarung)?|parkplätze?|horaires|ouvert|rendez-vous|horarios?|abierto|citas?|orari|aperto|prenota|openingstijden|geopend|afspraak|öppettider|åbningstider|åpningstider|godziny otwarcia)\b|営業時間|营业时间|영업시간", re.I)
+_PUBLIC = re.compile(r"\b(?:museum|library|cathedral|church|castle|national park|zoo|university|town hall|city council|musée|museo|bibliothek|bibliothèque|schloss|kirche)\b", re.I)  # LocalBusiness is for firms
+_OFFICE = re.compile(r"\b(?:head|registered|main|corporate) offices?\b|\bheadquarters\b|\bhauptsitz\b|\bsiège social\b|\bsede (?:legale|social|central)\b|\bhoofdkantoor\b", re.I)
+_ON_THE_PHONE = re.compile(r"\b(?:phone|telephone|call(?:s|ing)?|lines|hotline|helpline|customer (?:service|care|support)|live chat|support team)\b", re.I)  # the hours of a phone line, not of a place
+_HOURS = re.compile(r"\b(?:opening|store|shop|business|clinic|visiting) (?:hours|times)\b|\b(?:mon|tue|wed|thu|fri|sat|sun)[a-z]*\.?\s*(?:-|–|to|:|,|&|and)?\s*(?:(?:mon|tue|wed|thu|fri|sat|sun)[a-z]*\.?\s*:?,?\s*)?(?:from\s*)?\d{1,2}(?:[.:]\d\d)?\s*(?:am|pm)?\s*(?:-|–|to|until)\s*\d{1,2}|\böffnungszeiten\b|\bhoraires d.ouverture\b", re.I)
+HOME_PATH = re.compile(r"^/([a-z]{2}([-_][a-z]{2})?/?)?$", re.I)
 
 
 def is_contact_path(url: str) -> bool:
-    path = urllib.parse.urlsplit(url).path
+    path = split_url(url).path
     return bool(CONTACT_PATH.search(path)) and not NOT_CONTACT_PATH.search(path)
 
 
 def is_home_path(url: str) -> bool:
-    return bool(HOME_PATH.match(urllib.parse.urlsplit(url).path or "/"))
+    return bool(HOME_PATH.match(split_url(url).path or "/"))
 
 
 def as_list(v) -> list:
@@ -275,7 +284,7 @@ def compare_address(addr: dict, text: str, shown: bool = False) -> tuple:
 def is_maps_link(url: str) -> bool:
     """A link to one place on Google, Apple or Bing Maps (not a bare maps homepage)."""
     try:
-        u = urllib.parse.urlsplit(url.strip())
+        u = split_url(url.strip())
     except ValueError:
         return False
     host, path, q = u.netloc.lower(), u.path, urllib.parse.parse_qs(u.query)
@@ -297,7 +306,7 @@ def is_maps_link(url: str) -> bool:
 
 def is_maps_embed(src: str) -> bool:
     try:
-        u = urllib.parse.urlsplit(src.strip())
+        u = split_url(src.strip())
     except ValueError:
         return False
     return bool(re.search(r"(^|\.)google\.[a-z.]{2,6}$", u.netloc.lower())) and (
@@ -341,7 +350,7 @@ PLACEHOLDER_HANDLES = {"shopify", "wix", "squarespace", "wordpress", "wordpressd
 def profile_key(url: str):
     """(family, form, handle) when url is a social or directory profile, else None."""
     try:
-        u = urllib.parse.urlsplit(url.strip())
+        u = split_url(url.strip())
         host = (u.hostname or "").lower()
     except ValueError:
         return None
@@ -364,6 +373,58 @@ def profile_key(url: str):
 
 # --------------------------------------------------------------------------- per-page facts
 
+SOCIAL_HOST = re.compile(r"(^|\.)(facebook|instagram|x|twitter|linkedin|youtube|tiktok|threads|pinterest)\.(com|net)$")
+# these answer "200 OK" for accounts that don't exist (tested 2026-12), so a script can't tell a dead one
+CANT_TELL = re.compile(r"(^|\.)(facebook|instagram|x|twitter|tiktok|pinterest|threads)\.(com|net)$")
+
+
+def check_brand_markup(home: dict, url: str, answers: dict, issues) -> None:
+    """The brand facts in the homepage's JSON-LD: sameAs links and the address. answers: {sameAs url: HTTP status}."""
+    own = [n for n in home["nodes"] if is_business(n) or types_of(n) & (ORG_TYPES | {"Person"})]
+    host = (split_url(url).hostname or "").replace("www.", "")
+    links = list(dict.fromkeys(s for n in own for s in strings(n.get("sameAs"))))
+    bad = []
+    for s in links:
+        u = split_url(s)
+        h = (u.hostname or "").lower()
+        if u.scheme not in ("http", "https") or not h:
+            bad.append(f"{s} (not a full https:// address)")
+        elif h.replace("www.", "") == host:
+            bad.append(f"{s} (your own site; sameAs is for pages on other sites)")
+        elif SOCIAL_HOST.search(h) and not profile_key(s) and (u.path.strip("/") == "" or re.search(r"/(share|sharer|intent|login|p|reel|status)\b", u.path)):
+            bad.append(f"{s} (not a profile page)")
+        elif answers.get(s) in (404, 410):
+            bad.append(f"{s} (page not found)")
+        elif re.sub(r"[@_-]", "", u.path.strip("/").split("/")[-1].lower()) in (PLACEHOLDER_HANDLES | {"brand", "example", "yourcompany", "yourhandle", "yourname", "companyname"}) - set(host.split(".")):
+            bad.append(f"{s} (still the template's placeholder)")
+    if bad:
+        issues.add("social-profiles", "warn", "sameas-wrong", f"sameAs in the homepage JSON-LD has links that don't identify you: {_short(bad, 5)}")
+    keys = [profile_key(s) for s in links]
+    fam = {}
+    for k, s in zip(keys, links):
+        if k:
+            fam.setdefault((k[0], k[1]), []).append(s)
+    twice = [v for v in fam.values() if len(v) > 1]
+    if twice:
+        issues.add("social-profiles", "info", "sameas-two-accounts", f"sameAs lists more than one account on the same platform: {_short(twice[0], 3)}. Keep only official, active ones")
+    ask = [s for s in links if CANT_TELL.search((split_url(s).hostname or "").lower()) and not any(b.startswith(s) for b in bad)]
+    if ask:
+        issues.add("social-profiles", "info", "sameas-open-by-hand", f"Open these once: the platform answers OK even for accounts that don't exist: {_short(ask, 6)}")
+    for n in own:
+        for a in (x for x in as_list(n.get("address")) if isinstance(x, dict)):
+            c = a.get("addressCountry")
+            c = c.get("name") if isinstance(c, dict) else c
+            wrong = []
+            if isinstance(c, str) and not re.fullmatch(r"[A-Za-z]{2}", c.strip()):
+                wrong.append(f"addressCountry is '{c}' (use the two-letter code, such as US or IN)")
+            city = a.get("addressLocality")
+            if isinstance(city, str) and not a.get("addressRegion") and re.search(r",\s*\S", city):
+                wrong.append(f"addressLocality is '{city}' (city only; the state goes in addressRegion)")
+            if wrong:
+                issues.add("structured-data", "info", "address-format", f"Address in the JSON-LD of '{label(n)}': {'; '.join(wrong)}")
+                return
+
+
 def page_facts(url: str, p, objs: list, text: str, title: str):
     """Business facts on a homepage or contact/visit/location page; None for every other page."""
     home, contact = is_home_path(url), is_contact_path(url)
@@ -380,7 +441,7 @@ def page_facts(url: str, p, objs: list, text: str, title: str):
             key = profile_key(full)
             if is_maps_link(full):
                 maps.append(full)
-            elif key:
+            elif key and (split_url(full).hostname or "").replace("www.", "") != (split_url(url).hostname or "").replace("www.", ""):
                 profiles.setdefault(key, full)
     block = next((b for b in p.address_blocks if any(c.isdigit() for c in b)
                   and (re.search(_POSTCODE, b) or re.search(r"\b(" + _STREET_WORD + r")\b", b, re.I))), None)
@@ -401,7 +462,7 @@ def _short(items, n=4) -> str:
 
 
 def _norm_name(s: str) -> str:
-    return " ".join(re.findall(r"\w+", re.sub(r"['’]", "", s.casefold())))
+    return " ".join(re.findall(r"\w+", re.sub(r"['’‘´`]", "", html.unescape(html.unescape(s)).casefold())))
 
 
 def check(pages: dict, site: dict, issues, config: dict, acked_prefixes: list) -> None:
@@ -410,7 +471,7 @@ def check(pages: dict, site: dict, issues, config: dict, acked_prefixes: list) -
     if not facts:
         return
     ordered = sorted(facts.values(), key=lambda f: (not f["home"], f["url"]))
-    home = next((f for f in ordered if urllib.parse.urlsplit(f["url"]).path in ("", "/")), None) or next((f for f in ordered if f["home"]), None)
+    home = next((f for f in ordered if split_url(f["url"]).path in ("", "/")), None) or next((f for f in ordered if f["home"]), None)
     indexable = [f for f in ordered if not pages[f["url"]].get("noindex")]
     nodes = [n for f in ordered for n in f["nodes"]]
     businesses = [n for n in nodes if is_business(n)]
@@ -422,14 +483,21 @@ def check(pages: dict, site: dict, issues, config: dict, acked_prefixes: list) -
         where = path_of(f["url"])
         if f["address"]:
             signals.append(f"postal address on {where}")
-        if f["tel"]:
+        if [t for t in f["tel"] if not TOLL_FREE.match(re.sub(r"[^\d+]", "", t))]:
             signals.append(f"tel: link on {where}")
         if f["maps"] or f["maps_embed"]:
             signals.append(f"Maps {'link' if f['maps'] else 'embed'} on {where}")
         if any(is_business(n) for n in f["nodes"]):
             signals.append(f"LocalBusiness markup on {where}")
+    hours = next((f"opening hours on {path_of(f['url'])}" for f in ordered if signals and any(not _ON_THE_PHONE.search(f["text"][max(0, m.start() - 70):m.end() + 50]) for m in _HOURS.finditer(f["text"]))), "")
+    signals += [hours] if hours else []
     override = config.get("local_business")
     local = override if isinstance(override, bool) else bool(signals)
+    # An address and a phone prove little: many countries make every company print them, and offices have both. Opening hours or a map say that customers come by
+    sure = local and (override is True or len({s.split(" ")[0] for s in signals}) >= 2 and any(s.startswith(("Maps", "opening")) for s in signals) or any(s.startswith("LocalBusiness") for s in signals))
+    offices = [f for f in ordered if f["maps"] or f["maps_embed"]]
+    if override is not True and sure and not hours and (offices and all(_OFFICE.search(f["text"]) for f in offices) or not any(_COME_BY.search(f["text"]) for f in ordered)):
+        sure = any(s.startswith("LocalBusiness") for s in signals)  # the map leads to an office, or nothing says that customers come by
     site["local"] = {"is_local": local, "source": "config" if isinstance(override, bool) else "detected", "signals": signals}
 
     tel = list(dict.fromkeys(t for f in ordered for t in f["tel"]))
@@ -450,8 +518,11 @@ def check(pages: dict, site: dict, issues, config: dict, acked_prefixes: list) -
         "same_as": same_as, "maps_links": maps, "profile_links": list(profiles.values()),
     }
 
+    if override is not True and hours and not any(s.startswith(("Maps", "postal", "LocalBusiness")) for s in signals):
+        sure = False  # a phone number with hours beside it, and no address: as likely a booking line as a shop
+
     if local:
-        _check_schema(issues, home, businesses, usable, signals, pages)
+        _check_schema(issues, home, businesses, usable, signals, pages, sure)
         _check_nap(issues, ordered, businesses, tel)
         _check_noindex(issues, [u for u in pages if pages[u].get("noindex") and is_contact_path(u)], acked_prefixes)
     if home:
@@ -459,22 +530,35 @@ def check(pages: dict, site: dict, issues, config: dict, acked_prefixes: list) -
         _check_profiles(issues, nodes, businesses, profiles, maps, same_as, local)
 
 
-def _check_schema(issues, home, businesses, usable, signals, pages) -> None:
+def override_unset(signals: list, sure: bool) -> bool:
+    """Nothing but a phone link: every kind of company has one."""
+    return not sure and bool(signals) and all(s.startswith("tel: link") for s in signals)
+
+
+def _check_schema(issues, home, businesses, usable, signals, pages, sure=True) -> None:
     if not home:
         return  # --urls run without the homepage: we can't tell what the site declares there
     optout = ' Not a local business? Set "local_business": false in .get-found/config.json.'
     if not usable:
         seen = f"This looks like a local business ({_short(signals, 3)}), but " if signals else "This site is set as a local business, but "
+        # an online shop prints its address and phone because it has to; a map says customers come by
+        weak = pages[home["url"]].get("shop") and not businesses and all(s.startswith(("postal address", "tel: link")) for s in signals)
+        if override_unset(signals, sure):
+            return
         why = ("its LocalBusiness JSON-LD is only on noindex pages, which search engines don't read" if businesses
                else "neither the homepage nor an indexable contact/location page has LocalBusiness JSON-LD (Organization alone isn't enough)")
-        issues.add("structured-data", "warn", "local-schema-missing",
-                   f"{seen}{why}. Add the most specific subtype (Store, Restaurant, Dentist…) with name, address, telephone, geo, "
+        if public := _PUBLIC.search(f"{home['site_name']} {pages[home['url']].get('title') or ''}"):
+            issues.add("structured-data", "info", "local-schema-missing", f"People come to this place ({_short(signals, 3)}), but {why}. For a {public.group(0).lower()} schema.org has types of its own (Museum, Library, Park …); address, opening hours, telephone and geo help search engines and AI assistants all the same{optout}")
+            return
+        issues.add("structured-data", "warn" if sure and not weak else "info", "local-schema-missing",
+                   f"{'Online shop with a postal address: only relevant if customers can visit. ' if weak else '' if sure else 'Ask: do customers come to you, or you to them? If not, ignore this. '}{seen}{why}. Add the most specific subtype (Store, Restaurant, Dentist…) with name, address, telephone, geo, "
                    f"openingHoursSpecification, url and hasMap/sameAs (assets/templates/jsonld/localbusiness.json).{optout}")
         return
     best = min(usable, key=lambda n: len(missing_fields(n)))
     miss = missing_fields(best)
     if miss:
-        issues.add("structured-data", "warn", "local-schema-incomplete",
+        extra = {"hasMap or sameAs", "url"}  # Google's list doesn't have the first, and knows the page's address anyway
+        issues.add("structured-data", "info" if set(miss) <= extra else "warn", "local-schema-incomplete",
                    f"LocalBusiness JSON-LD for '{label(best)}' is missing: {', '.join(miss)}")
     if not pages[home["url"]].get("noindex") and not any(is_business(n) for n in home["nodes"]):
         issues.add("structured-data", "info", "local-schema-not-on-homepage",
@@ -482,10 +566,28 @@ def _check_schema(issues, home, businesses, usable, signals, pages) -> None:
                    "for a single location put it on the homepage too")
 
 
+def swapped_digits(a: str, b: str) -> bool:
+    """The same phone number with two neighbouring digits changed over: 960174 for 960147."""
+    for x in phone_variants(a):
+        for y in phone_variants(b):
+            n = min(len(x), len(y))  # one of them may carry the country code
+            x, y = x[-n:], y[-n:]
+            if n >= 7:
+                d = [i for i in range(len(x)) if x[i] != y[i]]
+                if len(d) == 2 and d[1] == d[0] + 1 and x[d[0]] == y[d[1]] and x[d[1]] == y[d[0]]:
+                    return True
+    return False
+
+
 def _check_nap(issues, ordered, businesses, tel) -> None:
     text = " \n ".join(f["text"] for f in ordered)
     phones = list(dict.fromkeys(str(t) for n in businesses for t in as_list(n.get("telephone")) + [
         x for c in as_list(n.get("contactPoint")) if isinstance(c, dict) for x in as_list(c.get("telephone"))] if phone_variants(t)))
+    known = phones + [t for t in tel if not any(same_phone(t, p) for p in phones)]
+    shown = list(dict.fromkeys([m.group(1).strip() for m in _ANY_PHONE.finditer(text) if phone_variants(m.group(1))] + known))
+    typo = next(((a, b) for i, a in enumerate(shown) for b in shown[i + 1:] if swapped_digits(a, b)), None)
+    if typo:
+        issues.add("structured-data", "warn", "nap-phone-typo", f"The site gives two phone numbers that differ only by two swapped digits: {typo[0]} and {typo[1]}. Ask the owner which is right and use it everywhere")
     if phones:
         labelled = list(dict.fromkeys(m.group(1).strip() for m in _LABELLED_PHONE.finditer(text) if phone_variants(m.group(1))))
         if tel and not any(same_phone(a, b) for a in phones for b in tel):
@@ -511,7 +613,7 @@ def _check_nap(issues, ordered, businesses, tel) -> None:
 
 
 def _check_noindex(issues, urls, acked_prefixes) -> None:
-    known = [u for u in urls if any(urllib.parse.urlsplit(u).path.startswith(pfx) for pfx in acked_prefixes)]
+    known = [u for u in urls if any(split_url(u).path.startswith(pfx) for pfx in acked_prefixes)]
     unknown = [u for u in urls if u not in known]
     if unknown:
         issues.add("crawlability", "warn", "nap-page-noindex",
@@ -523,7 +625,9 @@ def _check_noindex(issues, urls, acked_prefixes) -> None:
 
 
 def _check_names(issues, home, local) -> None:
-    org = next((n for n in home["nodes"] if is_business(n)), None) or next((n for n in home["nodes"] if types_of(n) & ORG_TYPES), None)
+    ours = [n for n in home["nodes"] if is_business(n)] + [n for n in home["nodes"] if types_of(n) & ORG_TYPES]
+    called = _norm_name(home["site_name"])  # a chain also lists its branches: the entry with the site's own name is the business
+    org = next((n for n in ours if called and any(_norm_name(s) == called for s in strings(n.get("name")))), None) or next(iter(ours), None)
     website = next((n for n in home["nodes"] if "WebSite" in types_of(n)), {})
     if not org and not local:
         return

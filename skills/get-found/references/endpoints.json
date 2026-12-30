@@ -1,5 +1,5 @@
 {
-  "_about": "API endpoints and limits used by submit.py. Verified 2026-11-02. If a call starts failing (404/410/changed body), re-read the doc URL, then override in .get-found/endpoints.override.json.",
+  "_about": "API endpoints and limits used by submit.py. Verified 2026-12-29. If a call starts failing (404/410/changed body), re-read the doc URL, then override in .get-found/endpoints.override.json.",
   "indexnow": {
     "doc": "https://www.indexnow.org/documentation",
     "endpoint": "https://api.indexnow.org/indexnow",
@@ -13,7 +13,7 @@
     },
     "max_urls_per_request": 10000,
     "key_rules": "8-128 chars of a-z A-Z 0-9 and '-'; served as UTF-8 text at /{key}.txt (or keyLocation on the same host)",
-    "min_resubmit_minutes": 10,
+    "min_resubmit_minutes": 5,
     "responses": {
       "200": "OK — received (not a promise of indexing)",
       "202": "Accepted — key validation pending",
@@ -32,8 +32,9 @@
     "inspect_daily_quota_per_site": 2000,
     "inspect_soft_limit_per_run": 50,
     "search_analytics_max_rows": 25000,
+    "search_analytics_scopes": "overall (default) or generativeAi (AI features only; type web, webMultimodal or discover; dimensions page, country, device, date; clicks, impressions, CTR but no position; data since 2026-05-18)",
     "data_delay_days": "2-3",
-    "indexing_api_allowed_for": "JobPosting and BroadcastEvent (in VideoObject) pages; news/UGC/real-time content only via Google's application program (Oct 2026). Never for regular pages otherwise.",
+    "indexing_api_allowed_for": "JobPosting and BroadcastEvent (in VideoObject) pages only. Google's UGC Fresh Data Program (Oct 2026, by application, high-volume forum/Q&A/social platforms) is a separate pipeline, not this API.",
     "sitemap_ping": "retired 2023 (returns 404) — submit via API/Search Console/robots.txt instead"
   },
   "bing": {

@@ -1,6 +1,6 @@
 {
-  "_about": "Baseline registry of crawlers the audit checks against robots.txt. Verified against vendor docs on 2026-11-02. Categories: search-engine (classic search, also feeds AI features), search (AI answer-engine index), user (fetches a page when a person asks the assistant), training (model-training crawlers or opt-out control tokens), preview (social link-preview fetchers). Add/rename bots per project in .get-found/ai-bots.override.json, e.g. {\"bots\": {\"append\": [{...}]}} — rules.py ai-bots lists unclassified agents.",
-  "verified": "2026-11-02",
+  "_about": "Baseline registry of crawlers the audit checks against robots.txt. Verified against vendor docs on 2026-12-29 (entries with an empty doc have no vendor page). Categories: search-engine (classic search, also feeds AI features), search (AI answer-engine index), user (fetches a page when a person asks the assistant), training (model-training crawlers or opt-out control tokens), preview (social link-preview fetchers). Add/rename bots per project in .get-found/ai-bots.override.json, e.g. {\"bots\": {\"append\": [{...}]}} — rules.py ai-bots lists unclassified agents.",
+  "verified": "2026-12-29",
   "bots": [
     {
       "token": "Googlebot",
@@ -46,7 +46,7 @@
       "token": "Amzn-SearchBot",
       "vendor": "Amazon",
       "category": "search",
-      "doc": "https://developer.amazon.com/docs/amazonbot/amazonbot.html"
+      "doc": "https://developer.amazon.com/docs/amazonbot/amazonbot"
     },
     {
       "token": "meta-webindexer",
@@ -76,6 +76,7 @@
       "token": "ChatGPT-User",
       "vendor": "OpenAI",
       "category": "user",
+      "robots_txt": "may-ignore",
       "doc": "https://developers.openai.com/api/docs/bots"
     },
     {
@@ -88,6 +89,7 @@
       "token": "Perplexity-User",
       "vendor": "Perplexity",
       "category": "user",
+      "robots_txt": "may-ignore",
       "doc": "https://docs.perplexity.ai/docs/resources/perplexity-crawlers"
     },
     {
@@ -100,13 +102,30 @@
       "token": "Amzn-User",
       "vendor": "Amazon",
       "category": "user",
-      "doc": "https://developer.amazon.com/docs/amazonbot/amazonbot.html"
+      "robots_txt": "may-ignore",
+      "doc": "https://developer.amazon.com/docs/amazonbot/amazonbot"
     },
     {
       "token": "meta-externalfetcher",
       "vendor": "Meta",
       "category": "user",
+      "robots_txt": "may-ignore",
       "doc": "https://developers.facebook.com/documentation/sharing/webmasters/web-crawlers"
+    },
+    {
+      "token": "Claude-Agent",
+      "vendor": "Anthropic",
+      "category": "user",
+      "doc": "https://support.claude.com/en/articles/18234133",
+      "note": "Browser agent acting for a user (Anthropic-hosted). Separate from Anthropic's crawlers; allow or block it at the CDN/WAF using the published IP list."
+    },
+    {
+      "token": "Google-Agent",
+      "vendor": "Google",
+      "category": "user",
+      "robots_txt": "may-ignore",
+      "doc": "https://developers.google.com/crawling/docs/crawlers-fetchers/allow-google-agent",
+      "note": "Browser agent acting for a user. Generally ignores robots.txt; what matters is the CDN/WAF rule."
     },
     {
       "token": "GPTBot",
@@ -124,7 +143,7 @@
       "token": "Google-Extended",
       "vendor": "Google",
       "category": "training",
-      "doc": "https://developers.google.com/crawling/docs/crawlers-fetchers/google-common-crawlers",
+      "doc": "https://developers.google.com/crawling/docs/google-extended",
       "note": "Control token: Gemini training AND Gemini Apps/Vertex grounding. Does not affect Google Search or AI Overviews."
     },
     {
@@ -144,13 +163,13 @@
       "token": "Amazonbot",
       "vendor": "Amazon",
       "category": "training",
-      "doc": "https://developer.amazon.com/docs/amazonbot/amazonbot.html"
+      "doc": "https://developer.amazon.com/docs/amazonbot/amazonbot"
     },
     {
       "token": "CCBot",
       "vendor": "Common Crawl",
       "category": "training",
-      "doc": "https://commoncrawl.org/faq",
+      "doc": "https://commoncrawl.org/ccbot",
       "note": "Open dataset used by many model builders."
     },
     {
@@ -182,31 +201,38 @@
       "token": "Twitterbot",
       "vendor": "X",
       "category": "preview",
-      "doc": "https://developer.x.com/en/docs/x-for-websites/cards/guides/getting-started"
+      "doc": "",
+      "note": "X's card docs, which named this crawler, redirect to a general page since late 2026."
     },
     {
       "token": "LinkedInBot",
       "vendor": "LinkedIn",
       "category": "preview",
-      "doc": "https://www.linkedin.com/help/linkedin/answer/46687"
+      "doc": "https://www.linkedin.com/help/linkedin/answer/a521928/"
     },
     {
       "token": "Slackbot",
       "vendor": "Slack",
       "category": "preview",
-      "doc": "https://docs.slack.dev/messaging/unfurling-links-in-messages/"
+      "robots_txt": "ignores",
+      "doc": "https://api.slack.com/robots",
+      "note": "Slack says it does not honor robots.txt at the moment (checked 2026-12-30)."
     },
     {
       "token": "Discordbot",
       "vendor": "Discord",
       "category": "preview",
-      "doc": ""
+      "robots_txt": "unknown",
+      "doc": "",
+      "note": "The vendor doesn't say whether it follows robots.txt."
     },
     {
       "token": "TelegramBot",
       "vendor": "Telegram",
       "category": "preview",
-      "doc": ""
+      "robots_txt": "unknown",
+      "doc": "",
+      "note": "The vendor doesn't say whether it follows robots.txt."
     },
     {
       "token": "Pinterestbot",
@@ -224,9 +250,9 @@
   ],
   "ignored_tokens": [],
   "probe_user_agents": {
-    "OAI-SearchBot": "Mozilla/5.0 AppleWebKit/537.36 (KHTML, like Gecko; compatible; OAI-SearchBot/1.0; +https://openai.com/searchbot)",
+    "OAI-SearchBot": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36; compatible; OAI-SearchBot/1.4; +https://openai.com/searchbot",
     "ChatGPT-User": "Mozilla/5.0 AppleWebKit/537.36 (KHTML, like Gecko); compatible; ChatGPT-User/1.0; +https://openai.com/bot",
-    "PerplexityBot": "Mozilla/5.0 AppleWebKit/537.36 (KHTML, like Gecko; compatible; PerplexityBot/1.0; +https://perplexity.ai/perplexitybot)",
+    "PerplexityBot": "Mozilla/5.0 (compatible; PerplexityBot/1.0; +https://perplexity.ai/perplexitybot)",
     "Claude-SearchBot": "Mozilla/5.0 AppleWebKit/537.36 (KHTML, like Gecko; compatible; Claude-SearchBot/1.0; +https://www.anthropic.com)"
   }
 }

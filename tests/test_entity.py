@@ -13,7 +13,7 @@ import entity  # noqa: E402
 from _common import parse_html  # noqa: E402
 
 ORG = {"@type": "Organization", "name": "Example Bakery", "sameAs": ["https://www.instagram.com/examplebakery"]}
-WEBSITE = {"@type": "WebSite", "name": "Example Bakery"}
+WEBSITE = {"@type": "WebSite", "name": "Example Bakery", "url": "https://bakery.example/"}
 BAKERY = {
     "@type": "Bakery", "name": "Example Bakery", "url": "https://bakery.example/", "telephone": "+1 217 555 0123",
     "address": {"@type": "PostalAddress", "streetAddress": "12 Sample Road", "addressLocality": "Springfield",
@@ -35,7 +35,7 @@ def without(node, *keys):
 
 
 def page(base, path="/", body="", jsonld=(), title="Example Bakery | Fresh bread in Springfield", head=""):
-    ld = json.dumps({"@context": "https://schema.org", "@graph": list(jsonld)})
+    ld = json.dumps({"@context": "https://schema.org", "@graph": list(jsonld)}).replace("https://bakery.example/", f"{base}/")  # the markup names the site it stands on
     return (f'<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width">'
             f'<title>{title}</title><meta name="description" content="Bread baked every morning in Springfield by Example Bakery, open six days a week.">'
             f'<link rel="canonical" href="{base}{path}"><link rel="icon" href="/favicon.png" type="image/png">{head}'
@@ -83,15 +83,27 @@ class EntityAuditTests(unittest.TestCase):
         self.assertFalse([p for p in self.rep["pages"] if "_entity" in p], "working data must not reach the report")
 
     def test_organization_only_no_longer_passes_on_a_local_site(self):
-        for name, body in (("tel", TEL), ("maps link", MAP), ("address", ADDRESS),
+        for name, body in (("address and phone", ADDRESS + TEL), ("maps link", MAP), ("address", ADDRESS),
                            ("maps embed", '<iframe src="https://www.google.com/maps/embed?pb=!1m18"></iframe>'),
                            ("address element", "<address>12 Sample Road<br>Springfield</address>")):
             with self.subTest(name):
                 self.home(body=body, jsonld=[ORG, WEBSITE])
                 codes = self.audit()
-                self.assertEqual(codes["local-schema-missing"]["severity"], "warn")
-                self.assertEqual(self.rep["items"]["structured-data"]["status"], "warn")
+                # one sign alone is a question to the owner: companies must print their address too
+                self.assertEqual(codes["local-schema-missing"]["severity"], "info")
+                self.assertIn("do customers come to you", codes["local-schema-missing"]["message"])
                 self.assertTrue(self.rep["site_checks"]["local"]["signals"])
+        self.home(body=TEL, jsonld=[ORG, WEBSITE])
+        self.assertNotIn("local-schema-missing", self.audit(), "every kind of company has a phone")
+        self.home(body=MAP + TEL + "<p>Our honey is on the shelves of most supermarkets.</p>", jsonld=[ORG, WEBSITE])
+        self.assertEqual(self.audit()["local-schema-missing"]["severity"], "info", "a map alone may lead to an office")
+        self.home(body=ADDRESS + TEL + "<p>Mon-Fri 9:00 - 17:00</p>", jsonld=[ORG, WEBSITE], title="The Bread Museum | Springfield")
+        self.assertIn("types of its own", self.audit()["local-schema-missing"]["message"])
+        for name, body in (("address, phone and hours", ADDRESS + TEL + "<p>Mon-Fri 9:00 - 17:00</p>"), ("map, phone and an invitation", MAP + TEL + "<p>Our shop is behind the church.</p>")):
+            with self.subTest(name):
+                self.home(body=body, jsonld=[ORG, WEBSITE])
+                self.assertEqual(self.audit()["local-schema-missing"]["severity"], "warn")
+                self.assertEqual(self.rep["items"]["structured-data"]["status"], "warn")
 
     def test_prose_with_numbers_is_not_an_address(self):
         self.home(body="".join(f"<p>{t}</p>" for t in PROSE), jsonld=[ORG, WEBSITE])
@@ -121,6 +133,12 @@ class EntityAuditTests(unittest.TestCase):
         for field in ("address (plain text", "geo", "openingHoursSpecification (only openingHours", "hasMap or sameAs"):
             self.assertIn(field, hits[0]["message"])
         self.assertNotIn("telephone", hits[0]["message"])
+
+    def test_what_google_does_not_ask_for_is_a_hint(self):
+        self.home(body=ADDRESS + TEL, jsonld=[without(BAKERY, "hasMap", "sameAs"), WEBSITE])
+        self.assertEqual(self.audit()["local-schema-incomplete"]["severity"], "info")
+        self.home(body=ADDRESS + TEL, jsonld=[without(BAKERY, "address"), WEBSITE])
+        self.assertEqual(self.audit()["local-schema-incomplete"]["severity"], "warn")
 
     def test_config_override(self):
         self.home(body=TEL, jsonld=[ORG, WEBSITE])
