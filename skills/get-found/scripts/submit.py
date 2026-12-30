@@ -14,7 +14,10 @@ IndexNow
 Google (property = config google.property, e.g. sc-domain:example.com or https://example.com/)
   submit.py google sites | sitemaps | submit-sitemap <url> [--from-state]
   submit.py google inspect <url> [<url> ...]
-  submit.py google performance [--days 28] [--dimensions query page] [--limit 1000] [--out file.json]
+  submit.py google performance [--days 28] [--dimensions query page] [--type web] [--limit 1000] [--out file.json]
+  submit.py google periods [--days 90]          # this period, the one before and the same one last year, for content.py
+  submit.py google periods --since 2026-11-03   # before and after a change, for content.py --results
+  submit.py google performance --scope generativeAi [--type web|webMultimodal|discover]  # AI features; no query or position data
 Bing
   submit.py bing sites | quota | sitemaps | submit-sitemap <url> | queries [--out file.json]
   submit.py bing submit-urls --from-state | --urls ...
@@ -34,8 +37,8 @@ import urllib.parse
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from _common import die, fetch, find_state_dir, load_reference, now_iso, save_json, site_key  # noqa: E402
-from state import State, mark_submitted, pending  # noqa: E402
+from _common import die, split_url, fetch, find_state_dir, load_reference, now_iso, parse_date, save_json, site_key  # noqa: E402
+from state import State, mark_submitted, pending, record_index  # noqa: E402
 
 
 def endpoints(state_dir):
@@ -102,7 +105,7 @@ def cmd_indexnow(st: State, a):
     site = a.site or cfg.get("canonical_url") or cfg.get("site_url")
     if not site:
         die("no site: pass --site or set site_url in config")
-    want = site_key(urllib.parse.urlsplit(site).hostname or "")
+    want = site_key(split_url(site).hostname or "")
     urls = a.urls or []
     if a.from_state:
         urls = [u for u, _ in pending(st, "indexnow")]
@@ -113,7 +116,7 @@ def cmd_indexnow(st: State, a):
     groups: dict[str, list[str]] = {}
     dropped = []
     for u in urls:
-        h = (urllib.parse.urlsplit(u).hostname or "").lower()
+        h = (split_url(u).hostname or "").lower()
         (groups.setdefault(h, []) if h and site_key(h) == want else dropped).append(u)
     if dropped:
         print(f"skipping {len(dropped)} URLs not on {want} (e.g. {dropped[0]})", file=sys.stderr)
@@ -125,8 +128,8 @@ def cmd_indexnow(st: State, a):
     configured = (cfg.get("indexnow") or {}).get("key_location")
     total, failed = 0, []
     for host, host_urls in groups.items():
-        scheme = urllib.parse.urlsplit(host_urls[0]).scheme or "https"
-        key_loc = configured if configured and (urllib.parse.urlsplit(configured).hostname or "").lower() == host else f"{scheme}://{host}/{key}.txt"
+        scheme = split_url(host_urls[0]).scheme or "https"
+        key_loc = configured if configured and (split_url(configured).hostname or "").lower() == host else f"{scheme}://{host}/{key}.txt"
         kr = fetch(key_loc)
         if not (kr.ok and kr.text().strip() == key):
             msg = f"key file {key_loc} is not live (HTTP {kr.status or kr.error})"
@@ -221,20 +224,70 @@ def cmd_google(st: State, a):
             results.append({"url": u, "verdict": idx.get("verdict"), "coverage": idx.get("coverageState"),
                             "last_crawl": idx.get("lastCrawlTime"), "google_canonical": idx.get("googleCanonical"),
                             "robots": idx.get("robotsTxtState"), "indexing": idx.get("indexingState")})
+            record_index(st, u, idx.get("verdict") == "PASS", idx.get("coverageState") or "")
         print(json.dumps(results, indent=2))
+    elif a.action == "periods":
+        end = dt.date.today() - dt.timedelta(days=3)
+        span = a.days or 90
+        if a.since:  # from the day of a change until now, against as many days before it
+            since = parse_date(a.since)
+            if not since:
+                die(f"--since {a.since}: write the date as YYYY-MM-DD")
+            span = (end - since.date()).days + 1
+            if span < 7:
+                die(f"only {max(span, 0)} days of data since {a.since} (Search Console lags about 3 days). Four weeks or more give a useful answer")
+            if span < 28:
+                print(f"Note: {span} days is short. Google often needs weeks to crawl and weigh a change; four weeks or more give a fairer answer", file=sys.stderr)
+        out = {"property": prop, "days": span, **({"since": a.since} if a.since else {})}
+        for name, back in (("now", 0), ("before", span), ("year_ago", 364)):  # 364 = same weekdays
+            last = end - dt.timedelta(days=back)
+            first = last - dt.timedelta(days=span - 1)
+            part = {"start": first.isoformat(), "end": last.isoformat()}
+            # page totals come from their own request: rows with a query leave out rare searches
+            for key, dims in (("pages", ["page"]), ("queries", ["query", "page"])):
+                rows, limit = [], 25000
+                while key == "pages" or name != "year_ago":
+                    d = gcall("POST", f"{base}/sites/{enc}/searchAnalytics/query",
+                              {"startDate": part["start"], "endDate": part["end"], "dimensions": dims, "type": a.type or "web", "rowLimit": limit, "startRow": len(rows)})
+                    rows += d.get("rows", [])
+                    if len(d.get("rows", [])) < limit or len(rows) >= 4 * limit:
+                        break
+                part[key] = rows
+            out[name] = part
+        if not out["year_ago"]["pages"]:
+            del out["year_ago"]
+        path = Path(a.out) if a.out else st.dir / "search-console.json"
+        save_json(path, out)
+        ignore = st.dir / ".gitignore"
+        if ignore.exists() and path.parent.resolve() == st.dir.resolve() and path.name not in ignore.read_text(encoding="utf-8").split():
+            with ignore.open("a", encoding="utf-8") as f:
+                f.write(f"{path.name}\n")  # what people search for is private data: keep it out of the repo
+        print(f"{len(out['now']['pages'])} pages, {out['now']['start']} to {out['now']['end']}, compared with the {span} days before"
+              + (" and a year ago" if "year_ago" in out else "") + f" → {path}\nNow run content.py" + (" --results" if a.since else ""))
     elif a.action == "performance":
+        gen_ai = a.scope == "generativeAi"
+        dims = a.dimensions or (["page"] if gen_ai or a.type in ("discover", "googleNews") else ["query", "page"])
+        if gen_ai:
+            if set(dims) - {"page", "country", "device", "date"}:
+                die("--scope generativeAi supports the dimensions page, country, device and date (Google gives no query data for AI features)")
+            if a.type not in (None, "web", "webMultimodal", "discover"):
+                die("--scope generativeAi supports --type web, webMultimodal or discover")
         end = dt.date.today() - dt.timedelta(days=2)
-        start = end - dt.timedelta(days=a.days - 1)
-        body = {"startDate": start.isoformat(), "endDate": end.isoformat(), "dimensions": a.dimensions,
-                "rowLimit": a.limit, "dataState": "all"}
+        start = end - dt.timedelta(days=(a.days or 28) - 1)
+        body = {"startDate": start.isoformat(), "endDate": end.isoformat(), "dimensions": dims,
+                "type": a.type or "web", "rowLimit": a.limit, "dataState": "all"}
+        if gen_ai:
+            body["scope"] = a.scope
         d = gcall("POST", f"{base}/sites/{enc}/searchAnalytics/query", body)
         rows = d.get("rows", [])
         if a.out:
-            save_json(Path(a.out), {"property": prop, "start": body["startDate"], "end": body["endDate"], "dimensions": a.dimensions, "rows": rows})
+            save_json(Path(a.out), {"property": prop, "start": body["startDate"], "end": body["endDate"], "type": body["type"],
+                                    "scope": a.scope, "dimensions": dims, "rows": rows})
             print(f"{len(rows)} rows → {a.out}")
         else:
             for r in rows[:50]:
-                print(f"{' | '.join(r['keys']):<70} clicks {r['clicks']:<6} impr {r['impressions']:<7} pos {r['position']:.1f}")
+                pos = f" pos {r['position']:.1f}" if r.get("position") is not None else ""  # not returned for AI features, Discover, News
+                print(f"{' | '.join(r['keys']):<70} clicks {r['clicks']:<6} impr {r['impressions']:<7}{pos}")
     else:
         die(f"unknown google action {a.action}")
 
@@ -325,9 +378,12 @@ def main():
     s.add_argument("--create", action="store_true", help="create --public-dir if it does not exist")
     s = sub.add_parser("indexnow"); s.add_argument("--urls", nargs="*"); s.add_argument("--from-state", action="store_true")
     s.add_argument("--dry-run", action="store_true"); s.add_argument("--endpoint"); s.add_argument("--site")
-    s = sub.add_parser("google"); s.add_argument("action", choices=["sites", "sitemaps", "submit-sitemap", "inspect", "performance"])
+    s = sub.add_parser("google"); s.add_argument("action", choices=["sites", "sitemaps", "submit-sitemap", "inspect", "performance", "periods"])
     s.add_argument("args", nargs="*"); s.add_argument("--property"); s.add_argument("--from-state", action="store_true")
-    s.add_argument("--days", type=int, default=28); s.add_argument("--dimensions", nargs="+", default=["query", "page"])
+    s.add_argument("--days", type=int, help="length of the period (default 28; periods: 90)"); s.add_argument("--dimensions", nargs="+", help="default: query page (page only for AI features, Discover and Google News, which have no query data)")
+    s.add_argument("--since", help="periods: the day your changes went live (YYYY-MM-DD). Compares the time since then with as many days before, for content.py --results")
+    s.add_argument("--type", choices=["web", "webMultimodal", "image", "video", "news", "googleNews", "discover"], help="search type (default web)")
+    s.add_argument("--scope", choices=["overall", "generativeAi"], default="overall", help="generativeAi = only AI features in Search (data since 2026-05-18)")
     s.add_argument("--limit", type=int, default=1000); s.add_argument("--out")
     s = sub.add_parser("bing"); s.add_argument("action", choices=["sites", "quota", "sitemaps", "submit-sitemap", "queries", "submit-urls"])
     s.add_argument("args", nargs="*"); s.add_argument("--urls", nargs="*"); s.add_argument("--from-state", action="store_true"); s.add_argument("--out")

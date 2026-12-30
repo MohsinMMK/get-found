@@ -41,6 +41,7 @@ Find the **public/static dir** (served at site root) for files like `robots.txt`
 - Robots: `app/robots.ts` returning `MetadataRoute.Robots` with `rules` and `sitemap`. Put the AI-bot policy here (see ai-visibility.md); remember `rules` can be an array of per-userAgent objects.
 - Titles/meta: root `app/layout.tsx` `export const metadata = { metadataBase: new URL(SITE), title: { default: 'Brand — what it does', template: '%s | Brand' }, description, openGraph: {...}, twitter: { card: 'summary_large_image' } }`. Per page `export const metadata` or `generateMetadata()` for dynamic routes. Set `alternates: { canonical: '/path' }`.
 - OG images: `opengraph-image.tsx` (and `twitter-image.tsx`) per route segment using `ImageResponse` from `next/og`; or static `opengraph-image.png` files. Default 1200×630.
+- Titles and canonicals that appear in `<body>`: `generateMetadata()` on pages rendered per request streams the tags in after the page has started. That is by design (docs: *Streaming metadata*): Googlebot runs the page and reads them there, and Next.js keeps them in `<head>` for bots that only read HTML, such as Bingbot. The audit doesn't report it. To have them in `<head>` for a crawler Next.js doesn't know, add it to `htmlLimitedBots` in `next.config`.
 - JSON-LD: render `<script type="application/ld+json">` in the page/layout server component (pattern at the end).
 - llms.txt: `public/llms.txt` or a route handler `app/llms.txt/route.ts` that builds it from content.
 - AI readability: Server Components render HTML by default. Red flags: `'use client'` page components that fetch content in `useEffect`; content behind client-only tabs/accordions that never render server-side.
@@ -101,7 +102,7 @@ Logged-in dashboards, editors and app shells (`/app`, `/dashboard`) don't need t
 
 ## Hosting gotchas
 - **Preview/staging deployments** must not be indexed (noindex header or auth) and must never be the URLs in your sitemap or canonical tags — the audit flags `sitemap-other-host`.
-- **Cloudflare** (proxied DNS): check the dashboard's AI-crawler / bot-management settings and any "managed robots.txt" — they can block AI search bots at the edge or rewrite robots.txt regardless of your file. See ai-visibility.md.
+- **Cloudflare** (proxied DNS): check Security → Settings → *AI Crawler and Agent access policies*, other bot-management settings and any "managed robots.txt" — they can block AI search bots at the edge or rewrite robots.txt regardless of your file. See ai-visibility.md.
 - **Trailing slashes / www / http**: pick one canonical form, 301 the rest, use it everywhere (sitemap, canonical, internal links, Search Console property).
 - **Cache**: after changing `robots.txt`, OG tags or images, purge the CDN cache before validating.
 

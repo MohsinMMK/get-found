@@ -18,7 +18,8 @@ from pathlib import Path
 try:
     from PIL import Image, ImageDraw, ImageFont
 except ImportError:
-    sys.exit("Pillow is required: pip install pillow (or use your framework's OG image generator — see references/frameworks.md)")
+    if not {"-h", "--help"} & set(sys.argv):  # the help works without Pillow
+        sys.exit("Pillow is required: pip install pillow (or use your framework's OG image generator — see references/frameworks.md)")
 
 W, H = 1200, 630
 FONT_CANDIDATES = [

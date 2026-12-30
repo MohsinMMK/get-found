@@ -11,10 +11,11 @@ All state lives in the project's .get-found/ directory (commit it; it holds no s
   state.py ingest <audit.json> [--force]   # apply an audit report: ledger + page inventory + change detection
   state.py changes [--channel indexnow]    # URLs new/changed/removed since last submitted on a channel
   state.py submitted --channel indexnow --urls U1 U2 | --all-pending
-  state.py mark <item> --status pass|warn|fail|manual|n/a [--evidence ".."] [--note ".."]
+  state.py mark <item> --status todo|pass|warn|fail|manual|n/a [--evidence ".."] [--note ".."]
   state.py keywords [--check]              # keyword map + cannibalization / coverage check
   state.py listings [--json]               # directory/listing tracker
   state.py listing <id> --status live --url https://... [--note ".."]
+  state.py indexed <url> --result yes|no [--note "Crawled - currently not indexed"]   # is the page in Google?
   state.py log "message"                   # append to history
 
 Without --state (or with the bare default .get-found) the state dir is found by walking up from
@@ -29,11 +30,10 @@ import json
 import re
 import os
 import sys
-import urllib.parse
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from _common import (VERSION, die, find_state_dir, load_json, load_reference, now_iso, parse_date,  # noqa: E402
+from _common import (VERSION, die, find_state_dir, load_json, split_url, load_reference, now_iso, parse_date,  # noqa: E402
                      path_of, save_json, site_key, today)
 
 ARTICLE_TYPES = {"Article", "BlogPosting", "NewsArticle", "TechArticle"}
@@ -60,7 +60,8 @@ class State:
         return load_json(self.p("config.json"), {}) or {}
 
     def ledger(self):
-        return load_json(self.p("ledger.json"), {"items": {}}) or {"items": {}}
+        led = load_json(self.p("ledger.json"), {"items": {}}) or {"items": {}}
+        return seed_items(led, checklist(self.dir), self.config())
 
     def pages(self):
         return load_json(self.p("pages.json"), {"pages": {}}) or {"pages": {}}
@@ -85,6 +86,27 @@ def checklist(state_dir: Path | None):
     return {i["id"]: i for i in load_reference("checklist.json", state_dir).get("items", [])}
 
 
+NOT_APPLICABLE = "not applicable to this site type"
+
+
+def seed_items(led: dict, cl: dict, cfg: dict) -> dict:
+    """Add checklist items the ledger lacks: all of them on init, new ones after a skill update."""
+    types = set(cfg.get("site_types") or [])
+    if cfg.get("local_business") is not None:
+        (types.add if cfg["local_business"] else types.discard)("local")
+    for iid, item in cl.items():
+        scope = set(item.get("applies_to") or ["*"])
+        applies = "*" in scope or bool(scope & types)
+        it = led["items"].get(iid)
+        if it is None:
+            led["items"][iid] = {"title": item["title"], "status": "todo" if applies else "n/a", "last_checked": None, "last_changed": None,
+                                 "next_due": today().isoformat(), "cadence_days": item["cadence_days"],
+                                 "evidence": "" if applies else NOT_APPLICABLE, "notes": ""}
+        elif applies and it.get("status") == "n/a" and it.get("evidence") == NOT_APPLICABLE:
+            it.update({"status": "todo", "evidence": ""})  # the site type changed since; an owner's own n/a is kept
+    return led
+
+
 def _date(s):
     d = parse_date(s)
     return d.date() if d else None
@@ -102,11 +124,11 @@ def cmd_init(st: State, a):
         die(f"{st.dir}/config.json already exists (use --force to re-initialise; existing ledger is kept)")
     cfg = st.config() if a.force else {}  # --force keeps every setting not given again on the command line
     if not (a.site or cfg.get("site_url")):
-        die("--site is required")
+        die("--site is required: the live address, or the planned one if the site isn't online yet (ask the owner, don't make one up)")
     site = (a.site or cfg["site_url"]).rstrip("/")
-    if not urllib.parse.urlsplit(site).scheme:
+    if not split_url(site).scheme:
         site = "https://" + site
-    host = urllib.parse.urlsplit(site).hostname or ""
+    host = split_url(site).hostname or ""
     apex = host[4:] if host.startswith("www.") else host
     types = [t.strip() for raw in (a.type or cfg.get("site_types") or ["saas"]) for t in raw.split(",") if t.strip()]
     bad = [t for t in types if t not in SITE_TYPES]
@@ -130,7 +152,7 @@ def cmd_init(st: State, a):
         "created_with": f"get-found {VERSION}",
         "site_url": site + "/",
         "site_types": a.type,
-        "brand": a.brand or cfg.get("brand") or urllib.parse.urlsplit(site).netloc,
+        "brand": a.brand or cfg.get("brand") or split_url(site).netloc,
         "framework": a.framework or cfg.get("framework") or "unknown",
         "locale": a.locale or cfg.get("locale") or "en",
         "country": (a.country or cfg.get("country") or "").upper(),
@@ -152,11 +174,7 @@ def cmd_init(st: State, a):
     })
     st.save("config.json", cfg)
     cl = checklist(st.dir)
-    led = st.ledger()
-    for iid, item in cl.items():
-        led["items"].setdefault(iid, {"title": item["title"], "status": "todo", "last_checked": None, "last_changed": None,
-                                      "next_due": today().isoformat(), "cadence_days": item["cadence_days"], "evidence": "", "notes": ""})
-    st.save("ledger.json", led)
+    st.save("ledger.json", st.ledger())  # ledger() adds every checklist item that isn't there yet
     if not st.p("pages.json").exists():
         st.save("pages.json", {"pages": {}, "last_ingest": None})
     if not st.p("keywords.json").exists():
@@ -169,7 +187,7 @@ def cmd_init(st: State, a):
             "These notes override the skill's reference files for this project.\n\n", encoding="utf-8")
     gi = st.p(".gitignore")
     if not gi.exists():
-        gi.write_text("# get-found: commit the ledger, not caches or per-run audit output\nrules-cache/\nreports/audit-*\n*.tmp\n", encoding="utf-8")
+        gi.write_text("# get-found: commit the ledger, not caches or per-run audit output\nrules-cache/\nreports/audit-*\nsearch-console.json\n*.tmp\n", encoding="utf-8")
     st.history("init", site=cfg["site_url"], types=a.type)
     print(f"initialised {st.dir}/ for {cfg['site_url']} ({', '.join(a.type)}) — {len(cl)} checklist items, "
           f"{len(st.listings()['listings'])} candidate listings")
@@ -266,7 +284,7 @@ def resolve_app(st: State, a, cfg: dict) -> dict:
             die(f"--app-dir {a.app_dir} is not a directory under {root}")
         rel = os.path.relpath(d, root)
         fw = _framework_of(d)
-        pub = a.public_dir or (os.path.normpath(os.path.join(rel, fw[1])) if fw else os.path.join(rel, "public"))
+        pub = a.public_dir or (os.path.normpath(os.path.join(rel, fw[1])) if fw else os.path.join(rel, "public") if (d / "public").is_dir() else rel)
         return {"app_dir": Path(rel).as_posix(), "public_dir": Path(pub).as_posix(), "framework": fw[0] if fw else None}
     if cfg.get("app_dir"):
         return {"app_dir": cfg["app_dir"], "public_dir": a.public_dir or cfg.get("public_dir")}
@@ -326,7 +344,7 @@ def compute_due(st: State, horizon_days: int = 0):
         if it["status"] in ("todo", "fail"):
             reason = f"status is {it['status']}"
         elif it["status"] == "manual":
-            reason = "waiting on a manual step"
+            reason = "waiting on a manual step" + (f" ({it['evidence'][:120]})" if it.get("evidence") else "")
         elif _date(it.get("next_due")) and _date(it["next_due"]) <= limit:
             reason = f"re-check due {it['next_due']}"
         if reason:
@@ -348,9 +366,51 @@ def compute_due(st: State, horizon_days: int = 0):
     cad = (cfg.get("blog") or {}).get("cadence_days", 7)
     if lp:
         age = (today() - lp).days
-        if age >= cad and not any(d["item"] == "blog" for d in due):
+        if age >= cad and not blog_on_hold(led) and not any(d["item"] == "blog" for d in due):
             due.append({"item": "blog", "reason": f"last post {lp.isoformat()} ({age} days ago, cadence {cad})"})
+    # nobody can look a page up before Search Console is set up
+    unchecked = index_followups(st) if (led["items"].get("search-console") or {}).get("status") in ("pass", "manual", "warn") else []
+    if unchecked:
+        due.append({"item": "follow-up", "reason": f"{len(unchecked)} post(s) live for weeks, not known to be in Google: {', '.join(path_of(u) for u in unchecked[:5])}"
+                                                   " — submit.py google inspect <url>, or look in Search Console and `state.py indexed <url> --result yes|no`"})
     return due
+
+
+def blog_on_hold(led: dict) -> bool:
+    hold = _date((led["items"].get("blog") or {}).get("hold_until"))
+    return bool(hold and hold > today())
+
+
+def index_followups(st: State) -> list[str]:
+    """Posts old enough to judge (post_followup_days to 120 days) that were never checked, or weren't indexed 30+ days ago."""
+    prefixes, wait = blog_prefixes(st.config()), load_reference("thresholds.json", st.dir)["post_followup_days"]
+    out = []
+    for url, p in st.pages()["pages"].items():
+        d = _date(p.get("date_published")) or _date(p.get("first_seen"))
+        if not is_post(url, p, prefixes) or p.get("removed") or p.get("noindex") or not d or not wait <= (today() - d).days <= 120:
+            continue
+        idx = p.get("index") or {}
+        checked = _date(idx.get("checked"))
+        if not checked or (not idx.get("indexed") and (today() - checked).days >= 30):
+            out.append(url)
+    return out
+
+
+def record_index(st: State, url: str, indexed: bool, note: str = "") -> bool:
+    inv = st.pages()
+    key = next((u for u in (url, url.rstrip("/"), url + "/") if u in inv["pages"]), None)
+    if key is None:
+        return False
+    inv["pages"][key]["index"] = {"indexed": indexed, "checked": now_iso(), "note": note}
+    st.save("pages.json", inv)
+    return True
+
+
+def cmd_indexed(st: State, a):
+    if not record_index(st, a.url, a.result == "yes", a.note or ""):
+        die(f"{a.url} isn't in the page inventory: run audit.py and `state.py ingest` first, and give the full URL")
+    st.history("indexed", url=a.url, result=a.result, note=a.note)
+    print(f"{path_of(a.url)}: {'in Google' if a.result == 'yes' else 'not in Google; asked again in 30 days'}")
 
 
 def google_tracked(cfg: dict, pages: dict) -> bool:
@@ -364,16 +424,19 @@ def blog_prefixes(cfg: dict) -> list[str]:
     return [p for p in ([pfx] if isinstance(pfx, str) else pfx) if p]
 
 
+def is_post(url: str, p: dict, prefixes: list[str]) -> bool:
+    path = split_url(url).path
+    in_blog = any(path.startswith(px) and path.rstrip("/") != px.rstrip("/") for px in prefixes)
+    return in_blog or (path not in ("", "/") and bool(set(p.get("jsonld_types") or []) & ARTICLE_TYPES))
+
+
 def last_post(st: State):
     """Newest post date: pages under a blog prefix, or any non-home page marked up as an Article."""
     cfg = st.config()
     prefixes = blog_prefixes(cfg)
     best = None
     for url, p in st.pages()["pages"].items():
-        path = urllib.parse.urlsplit(url).path
-        in_blog = any(path.startswith(px) and path.rstrip("/") != px.rstrip("/") for px in prefixes)
-        is_article = path not in ("", "/") and bool(set(p.get("jsonld_types") or []) & ARTICLE_TYPES)
-        if not (in_blog or is_article):
+        if not is_post(url, p, prefixes):
             continue
         d = _date(p.get("date_published")) or _date(p.get("first_seen"))
         if d and (best is None or d > best):
@@ -403,7 +466,7 @@ def cmd_status(st: State, a):
     print(f"{'item':<17}{'status':<8}{'last checked':<14}{'next due':<12}evidence")
     for r in rows:
         lc = (r["last_checked"] or "-")[:10]
-        print(f"{r['item']:<17}{r['status']:<8}{lc:<14}{(r['next_due'] or '-'):<12}{(r['evidence'] or '')[:70]}")
+        print(f"{r['item']:<17}{r['status']:<8}{lc:<14}{(r['next_due'] or '-'):<12}{(r['evidence'] or '')[:70]}" + ("…" if len(r["evidence"] or "") > 70 else ""))
     if out["due"]:
         print("\nDue now:")
         for d in out["due"]:
@@ -430,8 +493,8 @@ def cmd_ingest(st: State, a):
     now = now_iso(precise=True)
     cfg = st.config()
     # 0) is this report about the site this ledger tracks? (localhost/preview audits must not leak in)
-    rep_host = urllib.parse.urlsplit(rep.get("site") or "").hostname or ""
-    cfg_host = urllib.parse.urlsplit(cfg.get("site_url") or "").hostname or ""
+    rep_host = split_url(rep.get("site") or "").hostname or ""
+    cfg_host = split_url(cfg.get("site_url") or "").hostname or ""
     if rep_host and cfg_host and site_key(rep_host) != site_key(cfg_host):
         if not a.force:
             die(f"{a.report} is an audit of {rep_host}, but this ledger tracks {cfg_host} — not ingesting. "
@@ -452,7 +515,7 @@ def cmd_ingest(st: State, a):
     for iid, res in rep.get("items", {}).items():
         it = led["items"].setdefault(iid, {"status": "todo", "cadence_days": 30})
         prev = it.get("status")
-        if prev == "n/a":
+        if prev == "n/a" or res["status"] not in rank:  # "not checked": the site refused the audit
             continue
         if partial and rank.get(res["status"], 0) <= rank.get(prev, 0):
             continue
@@ -505,7 +568,7 @@ def cmd_ingest(st: State, a):
         url = p["url"]
         seen.add(url)
         rec = pages.get(url)
-        snapshot = {k: p.get(k) for k in ("title", "description", "canonical", "noindex", "word_count", "date_published", "date_modified", "jsonld_types")}
+        snapshot = {k: p.get(k) for k in ("title", "description", "canonical", "noindex", "word_count", "date_published", "date_modified", "jsonld_types", "lang")}
         snapshot["og_image"] = (p.get("og") or {}).get("image")
         snapshot["sitemap_lastmod"] = (rep.get("sitemap_lastmod") or {}).get(url)
         if rec is None:
@@ -539,9 +602,12 @@ def cmd_ingest(st: State, a):
     st.save("ledger.json", led)
     lp = last_post(st)
     cad = (cfg.get("blog") or {}).get("cadence_days", 7)
-    if lp and "blog" in led["items"]:
-        b = led["items"]["blog"]
-        age = (today() - lp).days
+    age = (today() - lp).days if lp else None
+    b = led["items"].get("blog") or {}
+    # a draft waiting for the owner stays "manual" until a post dated on or after that day appears
+    waiting = bool(lp and b.get("status") == "manual" and _date(b.get("last_checked")) and lp < _date(b["last_checked"]))
+    if lp and b and not waiting and not (age >= cad and blog_on_hold(led)):
+        b.pop("manual_pending", None)
         new_status = "pass" if age < cad else ("warn" if age < 2 * cad else "fail")
         if b.get("status") != new_status:
             b["last_changed"] = now
@@ -635,7 +701,12 @@ def cmd_mark(st: State, a):
         it["notes"] = a.note
     if a.cadence:
         it["cadence_days"] = a.cadence
+    if a.item == "blog" and not a.cadence:
+        it["cadence_days"] = (st.config().get("blog") or {}).get("cadence_days") or it.get("cadence_days", 7)
     it["next_due"] = a.next_due or next_due(now, it.get("cadence_days", 30))
+    if a.item == "blog":
+        # A week without a new post is a valid result when the reason is recorded: hold the cadence until next_due.
+        it["hold_until"] = it["next_due"] if a.status == "pass" and a.evidence else None
     st.save("ledger.json", led)
     st.history("mark", item=a.item, status=a.status, evidence=a.evidence)
     print(f"{a.item}: {a.status} (next due {it['next_due']})")
@@ -693,7 +764,9 @@ def cmd_keywords(st: State, a):
     if a.json:
         print(json.dumps(problems, indent=2))
     else:
-        print("\n".join(problems) if problems else "keyword map OK")
+        have = sum(bool(k.get("primary")) for k in mapping.values())
+        ok = f"keyword map OK: {have} pages have a primary keyword" if have else "nothing to check yet: no page has a primary keyword in keywords.json, and no page has been audited"
+        print("\n".join(problems) if problems else ok)
 
 
 # --------------------------------------------------------------------------- listings
@@ -749,7 +822,7 @@ def main():
     s.add_argument("--site", help="site URL (required on first init)")
     s.add_argument("--type", nargs="+", help=f"one or more of {', '.join(SITE_TYPES)} (space- or comma-separated; default saas)")
     s.add_argument("--social", nargs="*", help="profiles as name=url, e.g. linkedin=https://www.linkedin.com/company/acme")
-    s.add_argument("--training", choices=["allow", "block"], help="AI-training crawler policy (search/answer bots are always allowed)")
+    s.add_argument("--training", choices=["allow", "block", "mixed"], help="AI-training crawler policy; mixed = the owner blocks only some of them (search/answer bots are always allowed)")
     s.add_argument("--author", nargs="*", help="post author name(s) for bylines")
     s.add_argument("--framework")
     s.add_argument("--brand")
@@ -777,6 +850,8 @@ def main():
     s = sub.add_parser("listings"); s.add_argument("--json", action="store_true")
     s = sub.add_parser("listing"); s.add_argument("id"); s.add_argument("--status", required=True, choices=["todo", "submitted", "live", "rejected", "skipped", "n/a"])
     s.add_argument("--url"); s.add_argument("--note"); s.add_argument("--name")
+    s = sub.add_parser("indexed", help="record whether a page is in Google (URL Inspection in Search Console)")
+    s.add_argument("url"); s.add_argument("--result", required=True, choices=["yes", "no"]); s.add_argument("--note", help="the status Search Console shows")
     s = sub.add_parser("log"); s.add_argument("message", nargs="+")
 
     a = ap.parse_args()
@@ -785,7 +860,7 @@ def main():
         st.require()
     {"init": cmd_init, "detect": cmd_detect, "status": cmd_status, "due": cmd_due, "ingest": cmd_ingest, "changes": cmd_changes,
      "submitted": cmd_submitted, "mark": cmd_mark, "keywords": cmd_keywords, "listings": cmd_listings,
-     "listing": cmd_listing, "log": cmd_log}[a.cmd](st, a)
+     "listing": cmd_listing, "indexed": cmd_indexed, "log": cmd_log}[a.cmd](st, a)
 
 
 if __name__ == "__main__":

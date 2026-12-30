@@ -21,8 +21,8 @@ User-agent: MistralAI-Training
 User-agent: cohere-training-data-crawler
 Disallow: /
 
-# Shared training opt-out token (IETF individual draft; Google aims to support it in 2027).
-# Enable once rules refresh confirms vendor support:
+# Shared training opt-out token (IETF individual draft; Google intends to support it in
+# early 2027). Enable once rules refresh confirms vendor support:
 # User-agent: __usage_ai-training
 # Disallow: /
 

@@ -39,7 +39,8 @@ def extract_text(body: str, ctype: str) -> str:
     if "html" in ctype or body.lstrip().startswith("<"):
         p = parse_html(body)
         lines = [" ".join(t.split()) for t in p.text_parts]
-        text = "\n".join(l for l in lines if l)
+        # Google help pages print a random number on every load; keeping it would report a change every run
+        text = "\n".join(l for l in lines if l and not re.fullmatch(r"\d{16,}", l))
         # one sentence-ish per line keeps diffs readable
         return re.sub(r"(?<=[.!?])\s+(?=[A-Z])", "\n", text)
     return body
@@ -106,6 +107,9 @@ def cmd_refresh(st: State, a):
         if r is None:
             continue  # not attempted (aborted): stays due for the next run
         m = meta.get(s["id"], {})
+        text = extract_text(r.text(), r.headers.get("content-type", "")) if r.ok and not r.error else ""
+        if r.ok and not r.error and not text.strip():
+            r.error, r.status = "answered with an empty page (built by JavaScript?): open it in a browser", 0
         if r.error or not r.ok:
             # don't advance `fetched`: a failed source stays due and stays reported until it works again
             m.update({"url": s["url"], "status": r.status or r.error, "failed": now})
@@ -114,7 +118,6 @@ def cmd_refresh(st: State, a):
             meta[s["id"]] = m
             continue
         m.pop("failed", None)
-        text = extract_text(r.text(), r.headers.get("content-type", ""))
         h = sha(text)
         path = cache / f"{s['id']}.txt"
         if m.get("url") and m["url"] != s["url"]:
@@ -170,7 +173,9 @@ def cmd_refresh(st: State, a):
     if a.json:
         print(json.dumps(report, indent=2))
         return
+    new = sum(1 for m in meta.values() if m.get("first_seen") == now)
     print(f"rules refresh: {fetched} fetched, {fresh} still fresh, {len(changed)} unreviewed changes, {len(failed)} failed"
+          + (f", {new} read for the first time (no older copy to compare with, so a change since this skill's release can't show)" if new else "")
           + (f", {len(browser_only)} browser-only" if browser_only else ""))
     if aborted:
         print(f"  ABORTED after repeated network errors — {len(todo) - fetched} sources not tried (offline or firewalled?). They stay due.")

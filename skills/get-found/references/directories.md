@@ -13,7 +13,7 @@ Good: real users browse it, it has editorial review or verification, it ranks fo
 
 ## Choosing the 10
 `state.py init` seeds `.get-found/listings.json` from `directories.json`, filtered by `--type`, `--country`, `--vertical`. Start with **core**, then **high**. Open each submit page before recommending it — owners, pricing and rules change (e.g. G2 bought Capterra/GetApp/Software Advice in 2026; several AI-tool directories are now paid).
-- **Local business**: Google Business Profile, Bing Places (bing.com/forbusiness, import from GBP), Apple Business, Facebook Page, plus national directories (India: Justdial, Sulekha, IndiaMART for B2B; vertical: Practo for clinics, 99acres/MagicBricks/Housing.com for real estate; US/UK/AU: Yelp) and the main industry association/chamber listing.
+- **Local business** (getting the most out of the profile, reviews and location pages: offsite.md): Google Business Profile, Bing Places (bing.com/forbusiness, import from GBP), Apple Business, Facebook Page, plus national directories (India: Justdial, Sulekha, IndiaMART for B2B; vertical: Practo for clinics, 99acres/MagicBricks/Housing.com for real estate; US/UK/AU: Yelp) and the main industry association/chamber listing.
 - **SaaS / AI tool / app**: Product Hunt (one well-prepared launch), G2, Capterra, AlternativeTo, SaaSHub, Show HN (only if usable without signup), Crunchbase, relevant GitHub awesome-lists, app stores; paid AI directories only if budget allows (mark links sponsored).
 - **E-commerce**: Google Merchant Center free listings, Microsoft Merchant Center, Trustpilot (if you'll collect reviews), Pinterest business + Rich Pins, marketplace storefronts you actually sell on.
 - **Agency / services**: Clutch-style review platforms relevant to the market, LinkedIn Company Page, Google Business Profile if there's an office, partner directories of tools you're certified in (e.g. a platform's partner/experts directory).
@@ -60,4 +60,4 @@ Run in every `check` and `report`. The audit only sees the site; this shows what
 5. **Report** conflicts first, each with one owner action. If a conflict is unresolved, run `state.py mark directories --status manual --evidence "probe <date>: <conflict>"` last (`state.py listing` recalculates that status), so it stays in `due` until the owner settles it; else `state.py log "brand probe <date>: no conflicts"`.
 
 ## Keeping listings fresh
-Quarterly (or on rebrand/new address/new pricing): open each live listing, fix drift, reply to reviews, update screenshots. Note changes in history (`state.py log`).
+Quarterly (or on rebrand/new address/new pricing): open each live listing, fix drift, reply to reviews (offsite.md §Reviews), update screenshots. Note changes in history (`state.py log`).

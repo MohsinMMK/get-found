@@ -71,6 +71,10 @@ class RobotsTests(unittest.TestCase):
         self.assertTrue(r.allowed("anybot", "/private/ok/page")[0])
         self.assertFalse(r.allowed("anybot", "/x")[0])
         self.assertTrue(r.allowed("anybot", "/x/y")[0])
+        # "$" and "*" count towards the length, as in Google's own parser
+        self.assertTrue(Robots("User-agent: *\nAllow: /make/$\nDisallow: /make/*\n").allowed("Googlebot", "/make/")[0])
+        self.assertFalse(Robots("User-agent: *\nAllow: /make/$\nDisallow: /make/*\n").allowed("Googlebot", "/make/file")[0])
+        self.assertTrue(Robots("User-agent: *\nAllow: /$\nDisallow: /\n").allowed("Googlebot", "/")[0])
         tie = Robots("User-agent: *\nDisallow: /a\nAllow: /a\n")
         self.assertTrue(tie.allowed("bot", "/a")[0])
 
@@ -98,6 +102,14 @@ class RobotsTests(unittest.TestCase):
                 else:
                     self.assertTrue(row["all_allowed"], f"{name} blocks {row['token']}")
             self.assertFalse([i for i in verdict(rows) if i["severity"] == "error"], name)
+
+    def test_blocked_helpers_are_not_called_blocked_search(self):
+        reg = json.loads((ROOT / "skills/get-found/references/ai-bots.json").read_text())
+        rows = bot_matrix(Robots("User-agent: ChatGPT-User\nUser-agent: Claude-User\nUser-agent: OAI-SearchBot\nDisallow: /\n"), reg["bots"], ["/"])
+        found = {i["token"]: i for i in verdict(rows)}
+        self.assertEqual({t: i["severity"] for t, i in found.items()}, {"ChatGPT-User": "info", "Claude-User": "warn", "OAI-SearchBot": "error"})
+        self.assertIn("may ignore robots.txt", found["ChatGPT-User"]["message"])
+        self.assertIn("when a person asks", found["Claude-User"]["message"])
 
 
 class ImageTests(unittest.TestCase):
@@ -203,6 +215,11 @@ class AuditAndStateTests(unittest.TestCase):
         site = Site()
         try:
             cfg["site_url"] = site.base + "/"
+            cfg.pop("ai_training_policy", None)
+            (self.proj / ".get-found/config.json").write_text(json.dumps(cfg))
+            codes = {i["code"] for i in self.audit(site)[1]["issues"]}
+            self.assertIn("training-bot-blocked", codes, "blocked, and nobody recorded what the owner wants")
+            self.assertNotIn("training-policy-mismatch", codes)
             cfg["ai_training_policy"] = "allow"
             (self.proj / ".get-found/config.json").write_text(json.dumps(cfg))
             run(SCRIPTS / "state.py", "mark", "social-profiles", "--status", "manual", "--evidence", "waiting for Instagram", cwd=self.proj)
@@ -289,15 +306,35 @@ class SiteEdgeTests(unittest.TestCase):
         report = sorted((self.proj / ".get-found" / "reports").glob("audit-*.json"))[-1]
         return report, json.loads(report.read_text())
 
-    def test_robots_5xx_means_disallow_all(self):
-        site = Site(status={"/robots.txt": 503})
+    def test_stuffed_title(self):
+        def stuff(s):
+            f = s.dir / "about.html"
+            f.write_text(__import__("re").sub(r"<title>.*?</title>", "<title>Clinic software, best clinic app for clinics</title>", f.read_text(encoding="utf-8")), encoding="utf-8")
+        site = Site(mutate=stuff)
         try:
+            run(SCRIPTS / "state.py", "init", "--site", site.base, "--type", "saas", cwd=self.proj)
+            _, rep = self.audit()
+            self.assertEqual([i["url"].rsplit("/", 1)[1] for i in rep["issues"] if i["code"] == "title-stuffed"], ["about.html"])
+        finally:
+            site.close()
+
+    def test_robots_5xx_means_disallow_all(self):
+        self.check_robots_error(503)
+
+    def test_robots_429_counts_as_a_server_error(self):
+        self.check_robots_error(429)
+
+    def check_robots_error(self, status):
+        site = Site(status={"/robots.txt": status})
+        try:
+            matrix = run(SCRIPTS / "robots.py", site.base, cwd=self.proj)
+            self.assertIn(f"HTTP {status}", matrix.stderr)
             run(SCRIPTS / "state.py", "init", "--site", site.base, "--type", "saas", cwd=self.proj)
             _, rep = self.audit()
             codes = {i["code"] for i in rep["issues"]}
             self.assertIn("robots-5xx", codes)
-            blocked = [i for i in rep["issues"] if i["code"] == "bot-blocked" and "Googlebot" in i["message"]]
-            self.assertTrue(blocked and blocked[0]["severity"] == "error")
+            self.assertEqual([i["severity"] for i in rep["issues"] if i["code"] == "robots-5xx"], ["error"])
+            self.assertNotIn("bot-blocked", codes, "one finding for the broken file, not one for every bot")
             self.assertNotIn("training-policy-mismatch", codes, "assumed disallow-all is not an owner's training choice")
             self.assertTrue(len(rep["pages"]) > 1, "the pages are still audited")
         finally:
@@ -375,6 +412,73 @@ class LedgerTests(unittest.TestCase):
         self.assertIn(res.returncode, (0, 1), res.stderr)
         return sorted((self.proj / ".get-found" / "reports").glob("audit-*.json"))[-1]
 
+    def edit(self, name, change):
+        path = self.proj / ".get-found" / name
+        data = json.loads(path.read_text())
+        change(data)
+        path.write_text(json.dumps(data))
+
+    def test_ledger_from_an_older_version_gets_new_items(self):
+        self.state("init", "--site", "https://example.com", "--type", "saas")
+        self.state("mark", "titles", "--status", "pass", "--evidence", "checked by hand")
+        new = ("page-experience", "agent-ready", "links-mentions", "local-presence")
+        self.edit("ledger.json", lambda d: d.update(items={k: v for k, v in d["items"].items() if k not in new}))
+        self.assertNotIn("page-experience", self.ledger())
+        out = self.state("status")
+        self.assertEqual(out.returncode, 0, out.stderr)
+        self.assertIn("page-experience", out.stdout)
+        r = self.state("mark", "page-experience", "--status", "warn", "--evidence", "LCP 3.1 s")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        led = self.ledger()
+        self.assertEqual(led["page-experience"]["status"], "warn")
+        self.assertEqual(led["links-mentions"]["status"], "todo")
+        self.assertEqual(led["local-presence"]["status"], "n/a")
+        self.assertEqual(led["titles"]["evidence"], "checked by hand", "existing entries are untouched")
+
+    def test_local_presence_follows_the_site_type(self):
+        self.state("init", "--site", "https://example.com", "--type", "saas")
+        self.assertEqual(self.ledger()["local-presence"]["status"], "n/a")
+        self.assertNotIn("local-presence", self.state("due").stdout)
+        self.edit("config.json", lambda d: d.update(site_types=["saas", "local"]))
+        self.state("mark", "titles", "--status", "pass", "--evidence", "x")
+        self.assertEqual(self.ledger()["local-presence"]["status"], "todo")
+        self.assertIn("local-presence", self.state("due").stdout)
+        self.state("mark", "local-presence", "--status", "n/a", "--evidence", "owner handles it elsewhere")
+        self.state("mark", "titles", "--status", "pass", "--evidence", "y")
+        self.assertEqual(self.ledger()["local-presence"]["status"], "n/a", "an owner's own n/a is kept")
+
+    def performance(self, *args, row=None):
+        """submit.py google performance with the API call replaced by a stub; returns (process, request body)."""
+        row = row or {"keys": ["https://example.com/"], "clicks": 3, "impressions": 40, "ctr": 0.075}
+        stub = ("import json, sys; sys.path.insert(0, sys.argv.pop(1)); import submit\n"
+                f"row = json.loads({json.dumps(row)!r})\n"
+                "def gcall(method, url, body=None):\n"
+                "    print('BODY ' + json.dumps(body)); return {'rows': [row]}\n"
+                "submit.gcall = gcall; submit.main()")
+        r = run("-c", stub, SCRIPTS, "google", "performance", "--property", "sc-domain:example.com", *args, cwd=self.proj)
+        bodies = [json.loads(line[5:]) for line in r.stdout.splitlines() if line.startswith("BODY ")]
+        return r, bodies[0] if bodies else None
+
+    def test_google_performance_for_ai_features(self):
+        self.state("init", "--site", "https://example.com", "--type", "saas")
+        r, body = self.performance("--scope", "generativeAi")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual((body["scope"], body["type"], body["dimensions"]), ("generativeAi", "web", ["page"]))
+        self.assertIn("clicks 3", r.stdout)
+        self.assertNotIn("pos ", r.stdout, "Google returns no position for AI features")
+        for bad in (["--dimensions", "query"], ["--type", "image"]):
+            r, body = self.performance("--scope", "generativeAi", *bad)
+            self.assertNotEqual(r.returncode, 0, bad)
+            self.assertIsNone(body, "refused before calling the API")
+
+    def test_google_performance_default_request(self):
+        self.state("init", "--site", "https://example.com", "--type", "saas")
+        r, body = self.performance(row={"keys": ["q", "u"], "clicks": 1, "impressions": 2, "position": 4.3})
+        self.assertEqual((body["type"], body["dimensions"]), ("web", ["query", "page"]))
+        self.assertNotIn("scope", body)
+        self.assertIn("pos 4.3", r.stdout)
+        self.assertEqual(self.performance("--type", "discover")[1]["dimensions"], ["page"])
+
     def test_partial_ingest_never_improves_site_wide_items(self):
         site = Site()
         try:
@@ -418,6 +522,88 @@ class LedgerTests(unittest.TestCase):
             self.assertEqual(cfg.get("canonical_url", "").rstrip("/"), site.base)
         finally:
             site.close()
+
+    def test_a_recorded_skip_holds_the_blog_cadence(self):
+        site = Site(mutate=lambda s: [f.write_text(f.read_text(encoding="utf-8").replace("2026-", "2024-"), encoding="utf-8")
+                                      for f in s.dir.rglob("*") if f.suffix in (".html", ".xml")])
+        try:
+            self.state("init", "--site", site.base, "--type", "saas")
+            self.state("ingest", self.audit())
+            self.assertIn(self.ledger()["blog"]["status"], ("warn", "fail"))
+            self.assertIn("blog:", self.state("due").stdout)
+            self.state("mark", "blog", "--status", "pass", "--evidence", "no new post: nothing first-hand; refreshed /blog/x")
+            self.state("ingest", self.audit())
+            self.assertEqual(self.ledger()["blog"]["status"], "pass", "a deliberate skip isn't turned back into a failure")
+            self.assertNotIn("blog:", self.state("due").stdout)
+            self.edit("ledger.json", lambda d: d["items"]["blog"].update(hold_until="2026-01-01"))
+            self.assertIn("last post", self.state("due").stdout, "the hold ends with the cadence")
+            import datetime as dt
+            self.edit("config.json", lambda d: d["blog"].update(cadence_days=30))
+            self.state("mark", "blog", "--status", "pass", "--evidence", "no new post: nothing first-hand")
+            days = (dt.date.fromisoformat(self.ledger()["blog"]["hold_until"][:10]) - dt.date.today()).days
+            self.assertGreaterEqual(days, 29, "the project's own cadence, not the default week")
+        finally:
+            site.close()
+
+    def test_a_draft_waiting_for_approval_stays_manual_until_published(self):
+        import datetime as dt
+        site = Site()
+        try:
+            self.state("init", "--site", site.base, "--type", "saas")
+            self.state("ingest", self.audit())
+            self.state("mark", "blog", "--status", "manual", "--evidence", "draft waiting for approval")
+            self.state("ingest", self.audit())
+            self.assertEqual((self.ledger()["blog"]["status"], self.ledger()["blog"]["evidence"]), ("manual", "draft waiting for approval"))
+            self.assertIn("blog: waiting", self.state("due").stdout)
+            post = site.dir / "blog/first-post.html"
+            post.write_text(post.read_text(encoding="utf-8").replace("2026-10-20", dt.date.today().isoformat()), encoding="utf-8")
+            for _ in range(2):
+                self.state("ingest", self.audit())
+                self.assertEqual(self.ledger()["blog"]["status"], "pass")
+                self.assertNotIn("blog:", self.state("due").stdout)
+        finally:
+            site.close()
+
+    def test_google_inspect_records_the_answer(self):
+        stub = ("import sys; sys.path.insert(0, sys.argv.pop(1)); import submit\n"
+                "submit.gcall = lambda m, u, b=None: {'inspectionResult': {'indexStatusResult': {'verdict': 'NEUTRAL' if 'new' in b['inspectionUrl'] else 'PASS',"
+                " 'coverageState': 'Crawled - currently not indexed'}}}\nsubmit.main()")
+        inspect = lambda: run("-c", stub, SCRIPTS, "google", "inspect", "https://example.com/blog/a", "https://example.com/blog/new",
+                              "https://example.com/unknown", "--property", "sc-domain:example.com", cwd=self.proj)
+        self.state("init", "--site", "https://example.com", "--type", "saas")
+        r = inspect()
+        self.assertEqual(r.returncode, 0, r.stderr)
+        (self.proj / ".get-found/pages.json").write_text(json.dumps({"pages": {"https://example.com/blog/a": {}, "https://example.com/blog/new": {}}}))
+        r = inspect()
+        self.assertEqual((r.returncode, len(json.loads(r.stdout))), (0, 3), r.stderr)
+        pages = json.loads((self.proj / ".get-found/pages.json").read_text())["pages"]
+        self.assertEqual([p["index"]["indexed"] for p in pages.values()], [True, False])
+        self.assertEqual(pages["https://example.com/blog/new"]["index"]["note"], "Crawled - currently not indexed")
+
+    def test_posts_are_followed_up_until_known_to_be_in_google(self):
+        import datetime as dt
+        day = lambda n: (dt.date.today() - dt.timedelta(days=n)).isoformat()
+        self.state("init", "--site", "https://example.com", "--type", "saas")
+        page = lambda n, **kw: {"date_published": day(n), "first_seen": day(n), "jsonld_types": [], **kw}
+        pages = {"https://example.com/": page(40), "https://example.com/blog/new": page(5), "https://example.com/blog/weeks-old": page(30),
+                 "https://example.com/blog/ancient": page(400), "https://example.com/blog/hidden": page(30, noindex=True)}
+        (self.proj / ".get-found/pages.json").write_text(json.dumps({"pages": pages}))
+        self.assertNotIn("follow-up", self.state("due").stdout, "nowhere to look before Search Console is set up")
+        self.state("mark", "search-console", "--status", "pass", "--evidence", "DNS TXT")
+        due = self.state("due").stdout
+        self.assertIn("/blog/weeks-old", due)
+        self.assertIn("follow-up", [d["item"] for d in json.loads(self.state("due", "--json").stdout)])
+        self.assertEqual(self.state("status").returncode, 0)
+        for other in ("/blog/new", "/blog/ancient", "/blog/hidden"):
+            self.assertNotIn(other, due)
+        self.assertEqual(self.state("indexed", "https://example.com/blog/weeks-old", "--result", "no", "--note", "Crawled").returncode, 0)
+        self.assertNotIn("/blog/weeks-old", self.state("due").stdout, "asked again only after 30 days")
+        self.edit("pages.json", lambda d: d["pages"]["https://example.com/blog/weeks-old"]["index"].update(checked=day(31)))
+        self.assertIn("/blog/weeks-old", self.state("due").stdout)
+        self.state("indexed", "https://example.com/blog/weeks-old/", "--result", "yes")
+        self.edit("pages.json", lambda d: d["pages"]["https://example.com/blog/weeks-old"]["index"].update(checked=day(31)))
+        self.assertNotIn("/blog/weeks-old", self.state("due").stdout)
+        self.assertNotEqual(self.state("indexed", "https://example.com/nope", "--result", "yes").returncode, 0)
 
     def test_google_sync_only_when_tracked(self):
         site = Site()
@@ -500,6 +686,170 @@ class MonorepoTests(unittest.TestCase):
         self.assertTrue((cache / "get-found").is_dir())
 
 
+class DraftTests(unittest.TestCase):
+    BRIEF = """# Brief
+- **Primary keyword**: reduce clinic no-shows · intent: informational
+
+## Only we can say this (required)
+- No-shows fell from 18% to 7% after we moved to two WhatsApp messages (from: Dr Rao, booking export, 2026-07-02)
+- Priya moved the reminder from 24 hours ahead to the evening before and added a Cancel button (from: Priya, front desk, 2026-07-02)
+"""
+    GOOD = """---
+title: "How we cut clinic no-shows from 18% to 7% with two WhatsApp messages"
+author: Dr Meera Rao
+date: 2026-07-10
+---
+To reduce clinic no-shows, send a WhatsApp message the evening before with a Cancel button. That took ours from 18% to 7%.
+
+## The message that worked, and the one that didn't
+We started with a reminder 24 hours ahead and it did nothing on its own. Priya noticed that people only replied after dinner, so we moved the reminder to the evening and added the button.
+"""
+
+    def setUp(self):
+        self.dir = Path(tempfile.mkdtemp(prefix="gf-draft-"))
+
+    def tearDown(self):
+        shutil.rmtree(self.dir, ignore_errors=True)
+
+    def write(self, name, text):
+        (self.dir / name).parent.mkdir(parents=True, exist_ok=True)
+        (self.dir / name).write_text(text, encoding="utf-8")
+        return name
+
+    def check(self, text, *extra, brief=BRIEF, name="drafts/post.md"):
+        args = [self.write(name, text), *extra, "--json"] + (["--brief", self.write("brief.md", brief)] if brief else [])
+        res = run(SCRIPTS / "draft.py", *args, cwd=self.dir)
+        self.assertIn(res.returncode, (0, 1), res.stderr)
+        out = json.loads(res.stdout)
+        self.assertEqual(res.returncode, 1 if out["stop"] else 0)
+        return out, {code for key in ("stop", "fix", "style") for code, _ in out[key]}
+
+    def test_good_draft_passes_and_names_who_confirms(self):
+        out, codes = self.check(self.GOOD)
+        self.assertEqual((codes, out["verify"]), (set(), []))
+        self.assertEqual(len(out["confirm"]), 2)
+        self.assertIn("from: Dr Rao", out["confirm"][0])
+
+    def test_no_first_hand_material_blocks(self):
+        template = (TEMPLATES / "blog-brief.md").read_text(encoding="utf-8")
+        for brief in (template, self.BRIEF.replace("Dr Rao, booking export, 2026-07-02", "general knowledge").replace("Priya, front desk, 2026-07-02", "AI")):
+            self.assertIn("no-first-hand", self.check(self.GOOD, brief=brief)[1])
+        _, codes = self.check("# Tips for clinics\n\nCommunication matters for every practice, so send reminders and stay flexible when people want to move their visit to "
+                              "another day. Patients like it when staff answer quickly and are friendly.\n")
+        self.assertIn("first-hand-unused", codes)
+
+    def test_leftovers_block_but_links_and_code_do_not(self):
+        for left in ("Book at [Clinic Name] today.", "TODO add price.", "Call {{phone}} now.", "I hope this helps!", "Costs rise by XX% a year."):
+            self.assertTrue(self.check(self.GOOD + "\n" + left)[0]["stop"], left)
+        self.assertEqual(self.check(self.GOOD + "\nLo cuento a todo el mundo. Con todo, pregunte.\n")[0]["stop"], [], "todo is a Spanish word")
+        fine = self.GOOD + "\nSee [your account](/account), [link](/x) and the [name][1] page.\n\n```\nTODO in code\n```\n"
+        self.assertEqual(self.check(fine)[0]["stop"], [])
+
+    def test_claims_need_a_link_or_a_source_in_the_brief(self):
+        out, _ = self.check(self.GOOD + "\nStudies show that reminders work well.\n\nThey save clinics ₹90,000 a year on average."
+                            "\n\nThe NHS counted 8% of visits as missed ([NHS](https://nhs.uk/x)).\n")
+        self.assertEqual(len(out["verify"]), 3, out["verify"])
+        self.assertIn("[beside a link: open it and compare 8]", out["verify"][2])
+
+    def test_a_changed_number_and_a_lost_warning(self):
+        out, _ = self.check(self.GOOD.replace("ours from 18% to 7%", "ours from 28% to 7%"))
+        self.assertEqual([v.split("[")[1] for v in out["verify"]], ["not in the brief: 28]"])
+        self.assertIn("title:", self.check(self.GOOD.replace("clinic no-shows from 18%", "clinic no-shows from 81%"))[0]["verify"][0])
+        brief = self.BRIEF + "- Must say: numbness between the legs means hospital the same day (from: Dr Rao, 2026-07-02)\n"
+        self.assertIn("must-missing", self.check(self.GOOD, brief=brief)[1])
+        self.assertEqual(self.check(self.GOOD + "\nNumbness between the legs? Go to a hospital the same day.\n", brief=brief)[0]["stop"], [])
+
+    def test_numbers_written_as_words(self):
+        draft = lambda s: self.check(self.GOOD + "\n" + s + "\n", brief=self.BRIEF + "- Of last year's patients, sixty-one out of eighty-four needed three visits or fewer (from: diary 2025)\n")[0]
+        self.assertEqual(len(draft("Most people need four to six sessions before they feel better.")["verify"]), 1)
+        self.assertEqual(draft("Last year 61 out of 84 patients needed three visits or fewer.")["verify"], [])
+        self.assertEqual(draft("Last year sixty-one out of eighty-four patients were done by then.")["verify"], [])
+        self.assertEqual(draft("We changed it on 2026-07-02, and one or two people rang.")["verify"], [])
+
+    def test_worked_out_figures_references_and_plurals(self):
+        brief = self.BRIEF.replace("reduce clinic no-shows", "clinic no-show") + "\n## Worked out from these\n- 11 fewer missed visits per 100 = 18 - 7 (worked out)\n"
+        out, codes = self.check(self.GOOD + "\nThat is 11 fewer missed visits in every 100 bookings, as step 3 shows.\n", brief=brief)
+        self.assertEqual((codes, out["verify"]), (set(), []))
+
+    def test_sentences_another_page_already_has(self):
+        self.write("site/prices.md", "# Prices\n\nA first visit is ₹700 and takes half an hour with the doctor who will treat you.\n\nWe are on MG Road.\n")
+        out, _ = self.check(self.GOOD + "\nA first visit is ₹700 and takes half an hour with the doctor who will treat you.\n", "--against", "site")
+        self.assertEqual(len(out["repeats"]), 1)
+        self.assertIn("prices.md", out["repeats"][0])
+        self.assertEqual(self.check(self.GOOD, "--against", "site")[0]["repeats"], [])
+
+    def test_titles(self):
+        for title, code in (("The Ultimate Guide to Clinic No-Shows", "title-hype"), ("7 Tips for Clinic No-Shows", "title-commodity"),
+                            ("Clinic no-shows: clinic software for clinics", "title-repeats")):
+            text = self.GOOD.replace("How we cut clinic no-shows from 18% to 7% with two WhatsApp messages", title)
+            self.assertIn(code, self.check(text)[1], title)
+
+    def test_near_copy_of_another_post(self):
+        self.write("posts/original.md", self.GOOD)
+        copy = self.GOOD.replace("Priya", "Anita")
+        self.assertIn("near-copy", self.check(copy, "--against", "posts")[1])
+        self.assertNotIn("near-copy", self.check(self.GOOD, "--against", "posts", name="posts/original.md")[1], "not compared with itself")
+        head, one, two = self.GOOD.rsplit("---\n", 1)[0] + "---\n", *self.GOOD.rsplit("---\n", 1)[1].split("## ")
+        self.write("halves/one.md", head + one)
+        self.write("halves/two.md", head + two)
+        out, codes = self.check(self.GOOD, "--against", "halves")
+        self.assertIn("near-copy", codes, "stitched together from several pages")
+
+    def test_facts_already_on_the_site_are_nothing_new(self):
+        said = "We don't do packages, because most backs don't need ten visits. We keep two slots a day off the website for people in pain."
+        self.write("content/about.md", "---\ntitle: About\n---\n" + said)
+        brief = ("## Only we can say this\n- We don't do packages, because most backs don't need ten visits (from: Anita, about page)\n"
+                 "- We keep two slots a day off the website for people in pain (from: Anita, about page)\n")
+        draft = self.GOOD.split("To reduce")[0] + said + " Pick a therapist and a time, come in, and we will talk about what your back really needs before you book anything else with us.\n"
+        self.assertIn("nothing-new", self.check(draft, "--against", "content", brief=brief)[1])
+        self.assertNotIn("nothing-new", self.check(draft, "--against", "content", "--kind", "page", brief=brief)[1], "a page may repeat the site's facts")
+        more = brief + "- 61 of our 84 back patients were done in three visits (from: Anita, diary, 2026-12-28)\n"
+        self.assertNotIn("nothing-new", self.check(draft, "--against", "content", brief=more)[1])
+
+    def test_other_languages_are_not_blocked(self):
+        hindi = """---
+title: "क्लिनिक में मरीज़ों की ग़ैरहाज़िरी कैसे कम करें"
+author: डॉ मीरा राव
+date: 2026-07-10
+---
+शाम सात बजे एक व्हाट्सऐप संदेश भेजिए जिसमें रद्द करने का बटन हो। हमारे यहाँ ग़ैरहाज़िरी 18% से 7% हो गई। पहले हम चौबीस घंटे पहले संदेश भेजते थे और उससे कुछ नहीं बदला।
+"""
+        out, codes = self.check(hindi)
+        self.assertEqual(codes, set())
+        self.assertFalse(out["english"])
+        self.assertGreater(len(out["confirm"]), 0)
+        self.assertIn("first-hand-unclear", self.check(hindi.replace("18%", "").replace("7%", ""))[1])
+
+    def test_a_brief_in_short_notes_is_no_other_language(self):
+        def brief(*facts):
+            return "## Only we can say this\n" + "".join(f"- {f} (from: Dr Rao, 2026-07-02)\n" for f in facts)
+        notes = brief("Clinic no-shows 18% → 7%, two WhatsApp messages", "Reminder moved to evening, cancel button added")
+        out, codes = self.check(self.GOOD, brief=notes)
+        self.assertEqual((codes, len(out["confirm"])), (set(), 2))
+        must = notes + "- Must say: cancel button in every message (from: Dr Rao, 2026-07-02)\n"
+        self.assertNotIn("languages differ", json.dumps(self.check(self.GOOD.replace("added the button", "added the cancel button to every message"), brief=must)[0]))
+        self.assertIn("first-hand-unused", self.check(self.GOOD, brief=brief("Car park closed on Mondays, 3 bays for staff"))[1], "notes nobody used still stop the draft")
+        for other in ("Praxis verpasst 14 Anrufe pro Woche und die Ausfälle sinken nicht", "Klinik haftada 14 çağrı kaçırıyordu, hatırlatma mesajları işe yaradı",
+                      "Installation en 3 jours, formation de 1 heure pour les employés"):
+            self.assertIn("first-hand-unclear", self.check(self.GOOD, brief=brief(other))[1], other)
+
+    def test_front_matter_variants_and_code(self):
+        body = self.GOOD.split("---\n")[2]
+        for head in ('export const metadata = {\n  title: "Clinic no-shows: 18% to 7%",\n  author: "Dr Rao",\n  publishedAt: "2026-07-10",\n}\n',
+                     '+++\ntitle = "Clinic no-shows: 18% to 7%"\ndate = 2026-07-10\nauthors = ["Dr Rao"]\n+++\n',
+                     "---\ntitle: 'Clinic no-shows: 18% to 7%'\nauthors:\n  - name: Dr Rao\npubDate: 2026-07-10\n---\n"):
+            self.assertEqual(self.check(head + body, name="post.mdx")[1], set(), head)
+        res = run(SCRIPTS / "draft.py", self.write("page.tsx", "export default () => <p>Hi</p>"), cwd=self.dir)
+        self.assertNotIn(res.returncode, (0, 1), "code isn't checked half-way")
+
+    def test_html_pages_and_unreadable_pages(self):
+        html = ("<html><head><title>Clinic no-shows: how we got to 7%</title></head><body><nav>As an AI menu</nav><main><h1>No-shows</h1><p>"
+                + self.GOOD.split("---")[2].replace("## ", "").strip() + "</p></main></body></html>")
+        out, codes = self.check(html, "--kind", "page", name="page.html")
+        self.assertEqual((out["stop"], out["fix"]), ([], []), codes)
+        self.assertIn("no-text", self.check("<html><body><div id=root></div></body></html>", name="empty.html")[1])
+
+
 class IndexNowTests(unittest.TestCase):
     """submit.py host matching, in-process with fetch/jpost stubbed (no network)."""
 
@@ -572,7 +922,32 @@ def urllib_host(url):
     return urllib.parse.urlsplit(url).hostname
 
 
+class ReferenceTests(unittest.TestCase):
+    def test_checklist_sources_and_docs_agree(self):
+        ref = ROOT / "skills" / "get-found" / "references"
+        items = json.loads((ref / "checklist.json").read_text(encoding="utf-8"))["items"]
+        ids = {i["id"] for i in items}
+        text = (ref / "checklist.md").read_text(encoding="utf-8")
+        skill = (ROOT / "skills" / "get-found" / "SKILL.md").read_text(encoding="utf-8")
+        for i in items:
+            self.assertIn(f"### {i['id']}", text)
+            self.assertIn(f"`{i['id']}`", skill)
+            self.assertTrue((ref.parent / i["reference"].split("#")[0]).exists(), i["reference"])
+        self.assertIn(f"({len(items)} items,", skill)
+        for s in json.loads((ref / "sources.json").read_text(encoding="utf-8"))["sources"]:
+            self.assertFalse(set(s["items"]) - ids - {"*"}, s["id"])
+        description = next(line for line in skill.splitlines() if line.startswith("description: "))
+        self.assertLessEqual(len(description) - len("description: "), 1024, "skill descriptions are limited to 1,024 characters")
+
+
 class RulesTests(unittest.TestCase):
+    def test_random_page_ids_are_not_a_change(self):
+        from rules import extract_text
+        page = "<html><body><p>Main menu</p><p>{}</p><p>Limit: 2000</p></body></html>"
+        a, b = (extract_text(page.format(n), "text/html") for n in ("8767954294439584803", "14035895069179078224"))
+        self.assertEqual(a, b)
+        self.assertIn("Limit: 2000", a)
+
     def test_changes_stay_reported_until_ack_and_failures_stay_due(self):
         site = Site()
         st = Path(tempfile.mkdtemp(prefix="gf-rules-"))
@@ -581,6 +956,7 @@ class RulesTests(unittest.TestCase):
                 {"id": "about", "url": site.base + "/about.html", "items": ["titles"]},
                 {"id": "gone", "url": site.base + "/no-such-page.html", "items": ["titles"]},
                 {"id": "blocked", "url": site.base + "/x.html", "items": ["titles"], "fetch": "browser"}]}))
+            (site.dir / "shell.html").write_text("<html><body><div id=root></div><script>x()</script></body></html>")
             refresh = lambda *x: json.loads(run(SCRIPTS / "rules.py", "--state", st, "refresh", "--json", *x, cwd=st).stdout)
             rep = refresh()
             self.assertEqual((rep["fetched"], len(rep["changed"]), len(rep["failed"])), (2, 0, 1))
@@ -599,6 +975,8 @@ class RulesTests(unittest.TestCase):
             r = run(SCRIPTS / "rules.py", "--state", st, "ack", "about", cwd=st)
             self.assertEqual(r.returncode, 0, r.stderr)
             self.assertEqual(refresh("--force")["changed"], [])
+            (st / "sources.override.json").write_text(json.dumps({"sources": [{"id": "shell", "url": site.base + "/shell.html", "items": ["titles"]}]}))
+            self.assertIn("empty page", json.dumps(refresh("--only", "shell")["failed"]), "an empty page is a failure, not a source without changes")
         finally:
             site.close()
             shutil.rmtree(st, ignore_errors=True)
